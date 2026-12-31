@@ -55,7 +55,7 @@ function Topics({ team, run, audit, inspect }: Props) {
         noindex or another canonical. A gap in this sample is not proof of missing content. Overlap is not proof of cannibalization.</p>
       {result.error && <p role="status" className="hint">{result.error}</p>}
       {result.rows?.map((row, index) => <div className="reading-note" key={index}>
-        <div className="section-head"><strong>{row.topic}</strong><span className="demo-tag">{row.decision}</span></div>
+        <div className="section-head"><strong>{row.topic}</strong><span className="status-tag">{row.decision}</span></div>
         <p>Candidate pages: {row.matches}. Excluded or alternate: {row.excluded}.
           {peer && ` Other site: ${row.other ?? 'unknown'}.`} {row.next}</p>
         {row.link && <p><b>Link review:</b> {new URL(row.link.from).pathname} mentions this in its description.

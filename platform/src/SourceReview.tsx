@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, FileCode2 } from 'lucide-react'
-import { canRepairNoindex, exampleUrl, isExample } from './contracts.ts'
+import { canRepairNoindex } from './contracts.ts'
 import type { Audit, Finding, PageObservation } from './contracts.ts'
 import { patchFields, proposePatch, readSource, routeCandidates, sourceProject, templateHints } from './patches.ts'
-import { aboutSource } from './sampleSource.ts'
 import { DownloadFile, errorMessage, Message } from './ui.tsx'
 
 type Project = Awaited<ReturnType<typeof sourceProject>>
@@ -15,7 +14,7 @@ const limits = 'Titles are compared with the saved sample only. Image text count
 
 function checkReport(audit: Audit, finding: Finding, { check }: Draft) {
   return [
-    'Sitefold | Offline repair check', `${isExample(audit.url) ? 'Synthetic example' : 'Source audit'}: ${audit.captured}`,
+    'Sitefold | Offline repair check', `Source audit: ${audit.captured}`,
     `${check.target.label}: ${check.target.before} before, ${check.target.after} after.`, check.result, scope, '',
     'Counts in the original file and proposed copy:',
     ...check.rows.map(row => `${row.label}: ${row.before} -> ${row.after}`), '', limits,
@@ -61,7 +60,7 @@ function Proposal({ audit, page, finding, path, source, track }: Target & { path
   const automated = label && /\.html?$/i.test(path) && (code !== 'noindex' || canRepairNoindex(page))
   const hints = templateHints(source)
   return <section className="card padded">
-    <div className="section-head"><h2>{path}</h2><span className="demo-tag">Read only</span></div>
+    <div className="section-head"><h2>{path}</h2><span className="status-tag">Read only</span></div>
     <p>{hints.length ? hints.join(' / ') : 'No recognized template markers.'} Line hints are text matches, not proof of a route or runtime behavior.</p>
     <p><b>Observed:</b> {finding.evidence}</p><p><b>Next:</b> {finding.fix}</p>
     {automated ? <>
@@ -192,7 +191,6 @@ export default function SourceReview({ audit, owner, initial, initialUrl, track 
   const page = pages.find(p => p.url === url)
   const finding = page?.findings.find(f => f.code === code) ?? page?.findings.find(f => patchFields.has(f.code)) ?? page?.findings[0]
   if (!page || !finding) return <p className="hint">No listed source finding to map in this audit.</p>
-  const sample = audit.url === exampleUrl && page.url === exampleUrl + 'about'
   const target = { audit, page, finding, track }
   return <div className="stack">
     <section className="card padded">
@@ -218,11 +216,9 @@ export default function SourceReview({ audit, owner, initial, initialUrl, track 
           <p><b>Declared checks:</b> {project.tasks.join(', ') || 'No recognized task names'}. Inspect each command before running it on staging.</p>
           <button className="link" onClick={() => { setConsent(false); setProject(undefined) }}>Disconnect source</button>
         </>}
-      </div> : <p className="hint">Local file selection is limited to signed-in owners on loopback. Demo mode provides synthetic source for /about.</p>}
+      </div> : <p className="hint">Local file selection is limited to signed-in owners on loopback.</p>}
     </section>
     {owner && consent && project ? <FileSelection key={`${page.url}-${finding.code}`} project={project} {...target}/> :
-      sample ? <><p className="hint">Synthetic source for the example audit. Only use these patches with the matching fixture.</p>
-        <Proposal key={finding.code} {...target} path="about/index.html" source={aboutSource}/></> :
-        <p className="hint">No source selected for this page. A public URL alone does not identify its implementation.</p>}
+      <p className="hint">No source selected for this page. A public URL alone does not identify its implementation.</p>}
   </div>
 }

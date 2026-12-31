@@ -1,20 +1,28 @@
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
-import { atlasUrl, exampleUrl, peerUrl } from './contracts.ts'
+import { auditWebsite } from './audit.ts'
 import type { Evidence } from './contracts.ts'
 import { analyzeEvidence } from './evidence.ts'
-import { aboutSource } from './sampleSource.ts'
 import type { Transport } from './transport.ts'
 import { UserError } from './errors.ts'
+
+// Only the offline preflight and tests import this module. No fixture transport is selected by URL.
+export const exampleUrl = 'https://example.org/'
+export const peerUrl = 'https://harbor.example.org/'
+export const atlasUrl = 'https://atlas.example.org/'
+export const aboutSource = `<!doctype html><html lang="en"><head>
+    <link rel="canonical" href="/about"><meta name="description" content="Meet our guide editors.">
+    <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+    </head><body><h1>About us</h1><form><input type="email" name="updates"><button>Subscribe</button></form><a href="/">Home</a></body></html>`
 
 const pages = new Map([
   ['/', `<!doctype html><html lang="en"><head><title>Northwind | City guides</title>
     <link rel="canonical" href="/">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta property="og:title" content="Northwind | City guides"><meta property="og:type" content="website">
-    <meta property="og:url" content="https://example.test/"><meta property="og:image" content="https://example.test/coast.jpg">
+    <meta property="og:url" content="${exampleUrl}"><meta property="og:image" content="${exampleUrl}coast.jpg">
     <meta name="description" content="Short guides and trail maps for your next weekend.">
-    <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"Northwind","url":"https://example.test/"}</script>
+    <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"Northwind","url":"${exampleUrl}"}</script>
     <script src="/guide.js" defer></script>
     </head><body><h1>Discover a new city</h1><img width="80" height="45" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='45'/%3E">
     <nav><a href="/guides">Guides</a><a href="/about">About</a><a href="/old-map">Maps</a></nav>
@@ -84,9 +92,13 @@ export const exampleGet: Transport = async url => {
   return { status: body ? 200 : 404, headers: { 'content-type': 'text/html' }, body: body ?? '', ttfbMs }
 }
 
+export function fixtureAudit(url = exampleUrl, limit = 5, browser = false) {
+  return auditWebsite(url, limit, false, () => {}, exampleGet, { browser })
+}
+
 export async function exampleEvidence(kind: string): Promise<Evidence> {
   const fixture = (folder: string, name: string) => readFile(resolve(import.meta.dirname, '..', '..', 'tests', 'fixtures', folder, name), 'utf8')
-  const target = new URL(exampleUrl)
+  const target = new URL('https://example.test/')
   if (kind === 'inventory') return analyzeEvidence({ kind, inventory: await fixture('index', 'mapping.csv') }, target)
   if (kind === 'search') {
     const [prior, current, receipts] = await Promise.all(['prior.csv', 'current.csv', 'windows.json'].map(name => fixture('gsc', name)))

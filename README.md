@@ -64,9 +64,8 @@ covers private Windows setup, Search Console, URL Inspection, GA4, PageSpeed
 and CrUX. No Google account is needed for a technical audit or a
 [local counts preview](platform/README.md#aggregate-csv).
 
-Examples are opt-in. Choose **Explore offline demo**, or use **Offline
-examples > New audit > Try Atlas (1,201 offline URLs) > Start audit** in a
-saved workspace. Follow the [platform guide](platform/README.md) for
+Workspaces start empty. Synthetic sites and provider replies are restricted
+to automated tests and internal preflight. Follow the [platform guide](platform/README.md) for
 snapshot and recovery instructions. The [private VPS plan](platform/PRIVATE_DEPLOYMENT.md)
 is a checklist, not a live deployment. Local plan changes never charge a payment.
 

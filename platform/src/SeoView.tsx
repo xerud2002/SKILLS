@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ArrowRight, Moon, Plus, Sun } from 'lucide-react'
-import { evidenceNames, isExample } from './contracts.ts'
+import { evidenceNames } from './contracts.ts'
 import type { Evidence, EvidenceItem, Site, Workspace } from './contracts.ts'
 import { aiPlatforms, engines, isMarket, isSeoKind, labsLimits, markets, seoNames, seoReading, seoTarget, supportsChatGPT, supportsYahoo } from './seo.ts'
 import type { KeywordHint, Market, SeoKind, SeoQuote, SeoReceipt, SeoReport } from './seo.ts'
@@ -217,7 +217,7 @@ export default function SeoView({ team, siteId, entry, refresh }: {
 }) {
   const [dark, setDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches)
   const [receipt, setReceipt] = useState<SeoReceipt>()
-  const sites = team.sites.filter(s => !isExample(s.url))
+  const sites = team.sites
   const site = siteId === undefined ? sites.find(s => !s.archived) ?? sites[0] : sites.find(s => s.id === siteId)
   const history = team.evidence.filter(item => item.kind === 'seo' && item.siteId === site?.id)
   const chosen = entry ?? history[0]

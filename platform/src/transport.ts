@@ -3,7 +3,6 @@ import http from 'node:http'
 import https from 'node:https'
 import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib'
 import ipaddr from 'ipaddr.js'
-import { isExample } from './contracts.ts'
 import { UserError } from './errors.ts'
 
 export const agent = 'SitefoldBot'
@@ -21,7 +20,6 @@ export function startUrl(text: string): URL {
       url.port || /[\\?\s#@]/.test(input) || url.href.length > 2048) {
     throw new UserError('Enter a public HTTP or HTTPS address without credentials, port, query or fragment.')
   }
-  if (isExample(url.href)) return url
   const host = url.hostname
   if (!host.includes('.') || host.endsWith('.') || ipaddr.isValid(host) ||
       /(?:^|\.)(?:local|localhost|internal|lan|test|home|arpa|onion|invalid|example)$/.test(host) ||
@@ -79,7 +77,6 @@ async function readResponse(response: http.IncomingMessage, started: number): Pr
 
 export const publicGet: Transport = async url => {
   const validated = startUrl(url.href)
-  if (isExample(validated.href)) throw new UserError('The example cannot make network requests.')
   const started = performance.now()
   const client = validated.protocol === 'https:' ? https : http
   const options = {

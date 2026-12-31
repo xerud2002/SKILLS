@@ -19,7 +19,7 @@ auto-approval to make a prompt work.
   Windows account. Only authorized, non-sensitive public pages may be
   collected. A site owner or editor explicitly starts the bounded read; only
   an owner may opt into recurring reads or send a URL to Google. No external
-  requests for the example site, test inputs or imported evidence.
+  requests for internal preflight, test inputs or imported evidence.
 - The purpose of storage is local site history. Workspace members can read
   its reports. Local SQLite retains accounts, site paths, audit observations
   and minimized analysis summaries until the operator retires the database.
@@ -80,8 +80,9 @@ auto-approval to make a prompt work.
   or external notification service is enabled. Agree recipients, consent,
   disclosure and retention before adding one.
 - Saving a public starting URL for connections stores the address in the
-  workspace, not permission to crawl it. Examples are a separate opt-in
-  view. They cannot use live providers or serve as the comparison for a real audit.
+  workspace, not permission to crawl it. Reserved test addresses are rejected.
+  Legacy practice projects remain in storage and backups, but are excluded
+  from workspace queries, exports, quotas, alerts and scheduled checks.
 - Only owners can opt into provider reads for sites they may share. Google
   receives the selected property, scope, filters, dates or public URL and
   controls its logs, retention and quotas. Each OAuth action uses one
@@ -242,7 +243,7 @@ auto-approval to make a prompt work.
   join the saved report. Layout review retains sizes, counts and first-view
   rectangles for triage, not screenshots, field values or paragraph content.
   A replay is not a live load or field measurement. Competitor comparisons
-  use existing workspace reports or the two synthetic fixtures, not new crawls.
+  use existing workspace reports, not new crawls.
 - The Connections guide shows server configuration flags and the Google
   and Bing callback addresses, not credential values. Workspace owners
   can see non-secret database, workspace and site IDs and configured

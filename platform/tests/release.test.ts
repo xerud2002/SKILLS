@@ -9,7 +9,7 @@ import test from 'node:test'
 import { promisify } from 'node:util'
 import { createApp } from '../src/api.ts'
 import { auditWebsite } from '../src/audit.ts'
-import { exampleUrl, peerUrl } from '../src/contracts.ts'
+import { exampleUrl, fixtureAudit, peerUrl } from '../src/preflightFixtures.ts'
 import { CrawlInterrupted } from '../src/crawl.ts'
 import { dataForSeoBindings, windowsDataForSeo } from '../src/dataforseo.ts'
 import { firebaseBindings } from '../src/firebase.ts'
@@ -56,7 +56,7 @@ test('Firebase configuration refuses arbitrary endpoints, extra paths and ambigu
   }
   for (const invalid of [[binding, binding], ...[
     { databaseHost: 'another.example.org' }, { databaseHost: 'demo-reports.firebaseio.com.extra.test' }, { series: '../raw' },
-    { url: exampleUrl }, { url: 'https://report.example.org' }, { keyFile: 'relative.json' }, { path: 'orders' },
+    { url: 'https://example.test/' }, { url: 'https://report.example.org' }, { keyFile: 'relative.json' }, { path: 'orders' },
   ].map(change => [{ ...binding, ...change }])]) {
     await writeFile(file, JSON.stringify(invalid), { mode: 0o600 })
     assert.throws(() => firebaseBindings({ SITEFOLD_FIREBASE_CONFIG: file }), /Firebase/)
@@ -176,11 +176,11 @@ test('the private HTTPS profile enforces proxy headers, closed registration, sec
   assert.equal(result.status, 200)
   assert.match(result.cookie, /^__Host-sitefold=.*Path=\/;.*HttpOnly; Secure; SameSite=Lax/)
   const replay = await call('workspaces/1/audits', {
-    url: exampleUrl, authorized: false, google: false, browser: true, limitPages: 1,
+    url: exampleUrl, authorized: true, google: false, browser: true, limitPages: 1,
   }, 'https', result.cookie.split(';')[0])
   assert.equal(replay.status, 403)
   assert.equal((await call('workspaces/1/audits', {
-    url: exampleUrl, authorized: false, google: false, limitPages: 6,
+    url: exampleUrl, authorized: true, google: false, limitPages: 6,
   }, 'https', result.cookie.split(';')[0])).status, 400)
   const model = await call('workspaces/1/connections/model', {}, 'https', result.cookie.split(';')[0])
   assert.equal(model.status, 403)
@@ -298,7 +298,7 @@ test('SQLite backup and recovery preserve history, reject overwrites and leave s
   try {
     token = await store.authenticate(true, 'owner', password)
     const job = store.reserve(1, exampleUrl, 5, false)
-    store.complete(job.id, await auditWebsite(exampleUrl, 5, false, () => {}))
+    store.complete(job.id, await fixtureAudit())
     store.reviewAlert(1, store.alerts(1)[0]!.id)
     store.changeFix(1, 1, { runId: job.id, code: 'title', stage: 'In progress', revision: 0 })
     store.schedule(1, 1, 'weekly')

@@ -183,12 +183,11 @@ until all checks pass**:
   Confirm HTTPS enforcement and HSTS. Registration, local project selection,
   local AI and browser replay are unavailable. A test viewer cannot modify
   the owner's workspace or acknowledge alerts.
-- Run the offline example: five URL records, four HTML pages, two high
-  priority actions. Rehearse the [site review and retest](README.md#tracking-and-verifying-a-fix),
-  verify a viewer cannot change tasks, compare with the Harbor fixture and
-  reopen the comparison PDF. Repeat with one URL: expect a coverage notice,
-  not automatic repair credit. Check the alert center, trend export and
-  report history. No customer data or live site is needed.
+- Verify the old `/api/example` routes return 404 and `#0/report/1` shows
+  the signed-out landing page without a sample report. Use the offline
+  preflight and disposable test suite for [site review and retest](README.md#tracking-and-verifying-a-fix),
+  permissions, comparisons, exports and monitoring. Do not create test
+  projects in the production database. No customer site crawl is needed.
 - Confirm alerts for failed health checks, low disk, stalled work, backup
   age and certificate expiry. Agree a stopped-service backup schedule and
   repeat restore drills within the approved recovery targets. Sitefold's

@@ -6,13 +6,12 @@ import { z } from 'zod'
 import { auditWebsite } from './audit.ts'
 import { bingConnector } from './bing.ts'
 import { CrawlInterrupted } from './crawl.ts'
-import { assistantModes, bingCallbackPath, exampleUrl, googleCallbackPath, googleSource, isExample, peerUrl } from './contracts.ts'
+import { assistantModes, bingCallbackPath, googleCallbackPath, googleSource } from './contracts.ts'
 import type { AssistantFocus, Audit, InspectionResult, Role, Run, Session } from './contracts.ts'
 import { dataForSeoBindings, planSeo, readSeo } from './dataforseo.ts'
 import type { DataForSeoSettings } from './dataforseo.ts'
 import { messageOf, UserError } from './errors.ts'
 import { analyzeEvidence } from './evidence.ts'
-import { exampleEvidence } from './example.ts'
 import { firebaseBindings, firebaseRequest, readFirebase } from './firebase.ts'
 import { googleFlags } from './googleSettings.ts'
 import type { GoogleSettings, ProfileReader } from './googleSettings.ts'
@@ -30,18 +29,17 @@ import { accountName, crawlControl, fixChange, Store, sessionSeconds } from './s
 import { trafficNames } from './traffic.ts'
 import type { BusinessReport, TrafficReport } from './traffic.ts'
 import { startUrl } from './transport.ts'
+import type { Transport } from './transport.ts'
 
 const param = z.coerce.number().int().positive()
 const display = z.string().trim().max(60).regex(/^[^\x00-\x1f]*$/)
-const options = z.object({
+const options = z.strictObject({
   url: z.string().trim().min(1).max(2048), authorized: z.boolean(),
   limitPages: z.int().positive(), google: z.boolean(), browser: z.boolean().default(false), expand: z.boolean().default(false),
   measurements: z.strictObject({ pageSpeed: z.boolean(), crux: z.boolean() }).optional(),
-  examples: z.boolean().optional(),
 })
 
 async function download(res: Response, audit: Audit, format: unknown, brand: string, peer?: Audit, history?: Run[]) {
-  if (peer && isExample(audit.url) !== isExample(peer.url)) throw new UserError('Keep offline examples separate from website comparisons.')
   if (peer && (format !== 'report.pdf' || new URL(peer.url).hostname === new URL(audit.url).hostname)) {
     throw new UserError('Select a report from a different website for a comparison PDF.')
   }
@@ -54,7 +52,7 @@ async function download(res: Response, audit: Audit, format: unknown, brand: str
 }
 
 export function createApp(store: Store, origin: string, env: NodeJS.ProcessEnv = process.env, request = fetch,
-  readProfile?: ProfileReader, readSeoProfile?: WindowsReader<DataForSeoSettings>) {
+  readProfile?: ProfileReader, readSeoProfile?: WindowsReader<DataForSeoSettings>, transport?: Transport) {
   const app = express()
   const host = new URL(origin).host
   const secure = new URL(origin).protocol === 'https:'
@@ -107,7 +105,6 @@ export function createApp(store: Store, origin: string, env: NodeJS.ProcessEnv =
   function reportingSite(req: Request) {
     const team = access(req, 'owner')
     const site = store.site(team.id, param.parse(req.params.siteId))
-    if (isExample(site.url)) throw new UserError('Use a real website for provider reports.')
     return { team, site }
   }
   function saveTraffic(teamId: number, siteId: number, result: TrafficReport, via: string) {
@@ -168,7 +165,7 @@ export function createApp(store: Store, origin: string, env: NodeJS.ProcessEnv =
       try {
         const task = store.claim(runId)
         if (!task) return
-        const audit = await auditWebsite(task.url, task.limitPages, task.google, text => store.progress(runId, text), undefined, {
+        const audit = await auditWebsite(task.url, task.limitPages, task.google, text => store.progress(runId, text), transport, {
           ...task, resume: entry.resume,
           ...(keys && { measure: (page, check) => liveVitals(page, keys.pageSpeedKey, keys.cruxKey, check, request) }),
         })
@@ -205,26 +202,6 @@ export function createApp(store: Store, origin: string, env: NodeJS.ProcessEnv =
     res.json({ status: 'ready' })
   })
 
-  const samples = new Map<string, Promise<Audit>>()
-  function example(url = exampleUrl) {
-    const cached = samples.get(url)
-    if (cached) return cached
-    const result = auditWebsite(url, 5, false, () => {}).catch(error => { samples.delete(url); throw error })
-    samples.set(url, result)
-    return result
-  }
-  app.get('/api/example', async (_req, res) => { res.json(await example()) })
-  app.get('/api/example/peer', async (_req, res) => { res.json(await example(peerUrl)) })
-  const examples = new Map<string, Awaited<ReturnType<typeof exampleEvidence>>>()
-  app.get('/api/example/evidence/:kind', async (req, res) => {
-    const kind = req.params.kind
-    if (!examples.has(kind)) examples.set(kind, await exampleEvidence(kind))
-    res.json(examples.get(kind))
-  })
-  app.get('/api/example/:format', async (req, res) => {
-    const peer = z.literal('demo').optional().parse(req.query.peer)
-    await download(res, await example(), req.params.format, '', peer ? await example(peerUrl) : undefined)
-  })
   app.get('/api/session', (req, res) => {
     const user = store.session(token(req))
     const data: Session = { account: user && { name: user.name, workspaces: store.memberships(user.id) }, providers, registration: !secure }
@@ -305,7 +282,6 @@ export function createApp(store: Store, origin: string, env: NodeJS.ProcessEnv =
     const team = access(req, 'editor')
     const { url } = z.strictObject({ url: z.string().trim().min(1).max(2048), authorized: z.literal(true) }).parse(req.body)
     const target = startUrl(url)
-    if (isExample(target.href)) throw new UserError('Use a real public website here. Examples are separate.')
     res.status(201).json({ id: store.addSite(team.id, target.href) })
   })
   app.get(`${scope}/alerts`, (req, res) => {
@@ -331,15 +307,14 @@ export function createApp(store: Store, origin: string, env: NodeJS.ProcessEnv =
   })
   app.post(`${scope}/audits`, (req, res) => {
     const team = access(req, 'editor')
-    const { url, limitPages, authorized, google, browser, expand, measurements, examples } = options.parse(req.body)
+    const { url, limitPages, authorized, google, browser, expand, measurements } = options.parse(req.body)
     const target = startUrl(url)
-    if (examples !== undefined && isExample(target.href) !== examples) throw new UserError('Choose an offline example explicitly or enter a public website.')
-    if (!isExample(target.href) && !authorized) throw new UserError('Confirm permission to check this public site.', 403)
+    if (!authorized) throw new UserError('Confirm permission to check this public site.', 403)
     if (browser && (team.role !== 'owner' || !providers.browser)) {
       throw new UserError('Only a local workspace owner may authorize browser replay.', 403)
     }
     const keys = keysFor(team.id)
-    if (google && (team.role !== 'owner' || isExample(target.href) || !(keys.pageSpeedKey || keys.cruxKey))) {
+    if (google && (team.role !== 'owner' || !(keys.pageSpeedKey || keys.cruxKey))) {
       throw new UserError('Google measurements require an owner, a public page and a configured API key.', 403)
     }
     if (google !== !!(measurements?.pageSpeed || measurements?.crux) ||
@@ -540,7 +515,6 @@ export function createApp(store: Store, origin: string, env: NodeJS.ProcessEnv =
     const user = signedIn(req)
     const team = access(req, 'owner')
     const site = store.site(team.id, param.parse(req.params.siteId))
-    if (isExample(site.url)) throw new UserError('Use offline evidence for the sample site.')
     const inspect = req.body?.kind === 'inspection' || req.body?.kind === 'indexing'
     if (inspect) checkInspectionSlot()
     const sample = inspect ? store.latestUrls(team.id, site.id) : null

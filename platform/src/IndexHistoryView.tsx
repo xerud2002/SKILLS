@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { stringify } from 'csv-stringify/browser/esm/sync'
 import { ArrowRight, Plus, RefreshCw } from 'lucide-react'
-import { inspectionLimit, isExample } from './contracts.ts'
+import { inspectionLimit } from './contracts.ts'
 import type { Audit, IndexCapture, IndexReading, IndexSample, PageObservation, Providers, Site, Workspace } from './contracts.ts'
 import { changes, compareIndex, confirmed, indexPlan, indexTimeline, stateLabels } from './indexHistory.ts'
 import type { IndexComparison } from './indexHistory.ts'
@@ -58,7 +58,7 @@ function Selection({ site, path, audit, runId, initial, property, cancel }: {
     <form className="form" onSubmit={submit}>
       <label className="field">Search Console property<input required disabled={busy} autoComplete="off" maxLength={2048} value={prefix}
         onChange={e => { setPrefix(e.target.value); setApproved(false) }}/></label>
-      <p>Use the verified URL prefix with trailing slash or Domain property such as <code>sc-domain:example.org</code>.
+      <p>Use the verified URL prefix with trailing slash or the Domain property starting with <code>sc-domain:</code>.
         Use the same property for future comparisons.</p>
       {!!removed.length && <details className="hint"><summary>{removed.length} earlier URLs unavailable in the latest audit. Not selected.</summary>
         <Paged rows={removed}>{url => <p key={url}>{url}</p>}</Paged></details>}
@@ -451,7 +451,7 @@ function SiteHistory({ team, site, providers, reportId }: SiteProps) {
 }
 
 export default function IndexHistoryView({ team, providers, siteId, reportId }: Omit<SiteProps, 'site'> & { siteId: number | undefined }) {
-  const sites = team.sites.filter(s => !s.archived && !isExample(s.url))
+  const sites = team.sites.filter(s => !s.archived)
   const site = siteId === undefined ? sites[0] : sites.find(s => s.id === siteId)
   return <div className="stack index-history">
     <div>
@@ -459,8 +459,8 @@ export default function IndexHistoryView({ team, providers, siteId, reportId }: 
       <p className="muted lead">Compare Google Search Console URL Inspection results over time. This is the stored Google index,
         not a live test, traffic report or complete list of indexed pages.</p>
     </div>
-    {!team.id || !sites.length ? <p className="hint">Use a signed-in workspace with a real, active website. Examples have no Google history.{' '}
-      <a className="link" href={team.id ? `/#${team.id}/connections` : '/#connections'}>Connections <ArrowRight/></a></p> :
+    {!sites.length ? <p className="hint">Save a website before checking its indexing history.{' '}
+      <a className="link" href={`/#${team.id}/connections`}>Connections <ArrowRight/></a></p> :
       <>
         <div className="section-head">
           <label className="field">Website<select value={site?.id ?? ''} onChange={e => go(team.id, `indexing/${e.target.value}`)}>

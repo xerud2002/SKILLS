@@ -1,7 +1,7 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
-import { allFindings, fullLimit, googleSource, indexStates, isExample, plans } from './contracts.ts'
+import { allFindings, fullLimit, googleSource, indexStates, plans } from './contracts.ts'
 import type {
   Audit, AuditAlert, Evidence, IndexCapture, IndexReading, IndexSample, InspectionResult,
   Membership, Plan, Role, Run, Schedule, Site, Workspace,
@@ -110,6 +110,9 @@ export class Store {
         schedule TEXT NOT NULL DEFAULT 'off', nextRun TEXT, scheduleError TEXT, archived INTEGER NOT NULL DEFAULT 0,
         UNIQUE (teamId, url)
       );
+      -- Keep legacy practice projects intact but out of reports, quotas and scheduling.
+      CREATE TEMP VIEW workspace_sites AS SELECT * FROM sites
+        WHERE url NOT IN ('https://example.test/', 'https://harbor.test/', 'https://atlas.test/');
       CREATE TABLE IF NOT EXISTS runs (
         id INTEGER PRIMARY KEY, siteId INTEGER NOT NULL REFERENCES sites, created TEXT NOT NULL, source TEXT NOT NULL,
         state TEXT NOT NULL, progress TEXT NOT NULL, pages INTEGER, findings INTEGER, high INTEGER, report TEXT
@@ -230,7 +233,7 @@ export class Store {
 
   usage(teamId: number, now = new Date()) {
     const month = now.toISOString().slice(0, 7)
-    return Number(this.db.prepare(`SELECT COUNT(*) AS count FROM runs r JOIN sites s ON r.siteId=s.id
+    return Number(this.db.prepare(`SELECT COUNT(*) AS count FROM runs r JOIN workspace_sites s ON r.siteId=s.id
       WHERE teamId=? AND substr(created,1,7)=?`).get(teamId, month)?.count)
   }
 
@@ -246,9 +249,9 @@ export class Store {
         (SELECT COUNT(*) FROM fixes f WHERE f.siteId=s.id) AS tracked,
         (SELECT COUNT(*) FROM index_reports i WHERE i.siteId=s.id) AS indexReports,
         (SELECT COUNT(*) FROM monitor_events m WHERE m.siteId=s.id AND reviewed IS NULL AND message!='') AS openAlerts
-        FROM sites s WHERE s.teamId=? ORDER BY s.id DESC`).all(teamId)),
+        FROM workspace_sites s WHERE s.teamId=? ORDER BY s.id DESC`).all(teamId)),
       runs: this.db.prepare(`SELECT ${reportColumns},
-          j.counts,j.limitPages,j.google,j.browser,j.finishing FROM runs r JOIN sites s ON s.id=r.siteId
+          j.counts,j.limitPages,j.google,j.browser,j.finishing FROM runs r JOIN workspace_sites s ON s.id=r.siteId
           LEFT JOIN monitor_events m ON m.runId=r.id
           LEFT JOIN crawl_jobs j ON j.runId=r.id WHERE s.teamId=? ORDER BY r.id DESC`).all(teamId).map(row => {
         const result = summary(row)
@@ -259,31 +262,31 @@ export class Store {
         return result
       }),
       evidence: z.array(item).parse(this.db.prepare(`SELECT e.id,e.siteId,e.created,e.kind,e.source
-        FROM evidence e JOIN sites s ON s.id=e.siteId WHERE s.teamId=? ORDER BY e.id DESC`).all(teamId)),
+        FROM evidence e JOIN workspace_sites s ON s.id=e.siteId WHERE s.teamId=? ORDER BY e.id DESC`).all(teamId)),
     }
   }
 
   alerts(teamId: number): AuditAlert[] {
     return z.array(alert).parse(this.db.prepare(`SELECT m.id,m.siteId,m.runId,m.created,m.message,m.reviewed
-      FROM monitor_events m JOIN sites s ON m.siteId=s.id
+      FROM monitor_events m JOIN workspace_sites s ON m.siteId=s.id
       WHERE s.teamId=? AND s.archived=0 AND m.message!='' ORDER BY m.id DESC`).all(teamId))
   }
 
   reviewAlert(teamId: number, alertId: number) {
     const row = this.db.prepare(`UPDATE monitor_events SET reviewed=? WHERE id=? AND message!='' AND reviewed IS NULL
-      AND siteId IN (SELECT id FROM sites WHERE teamId=? AND archived=0)`).run(stamp(), alertId, teamId)
+      AND siteId IN (SELECT id FROM workspace_sites WHERE teamId=? AND archived=0)`).run(stamp(), alertId, teamId)
     if (!row.changes) throw new UserError('Open alert not found. Refresh the workspace.', 404)
   }
 
   reportHistory(teamId: number, runId: number) {
-    return this.db.prepare(`SELECT ${reportColumns} FROM runs r JOIN sites s ON r.siteId=s.id
+    return this.db.prepare(`SELECT ${reportColumns} FROM runs r JOIN workspace_sites s ON r.siteId=s.id
       LEFT JOIN monitor_events m ON m.runId=r.id WHERE s.teamId=? AND r.siteId=(SELECT siteId FROM runs WHERE id=?)
       AND r.id<=? AND r.report IS NOT NULL ORDER BY r.id DESC LIMIT 6`).all(teamId, runId, runId).map(summary).reverse()
   }
 
   settings(teamId: number, name: string, selected: Plan, brand: string) {
     const caps = plans[selected]
-    const sites = this.db.prepare('SELECT COUNT(*) AS n, MAX(limitPages) AS pages FROM sites WHERE teamId=? AND archived=0').get(teamId)
+    const sites = this.db.prepare('SELECT COUNT(*) AS n, MAX(limitPages) AS pages FROM workspace_sites WHERE teamId=? AND archived=0').get(teamId)
     const seats = this.db.prepare('SELECT COUNT(*) AS n FROM members WHERE teamId=?').get(teamId)
     if (Number(seats?.n) > caps.seats || (!this.localAudits && (Number(sites?.n) > caps.sites || Number(sites?.pages) > caps.pages))) {
       throw new UserError('Reduce active sites, page limits and team size to fit this plan first.', 409)
@@ -310,7 +313,7 @@ export class Store {
   }
 
   site(teamId: number, siteId: number): Site {
-    const row = this.db.prepare('SELECT * FROM sites WHERE id=? AND teamId=? AND archived=0').get(siteId, teamId)
+    const row = this.db.prepare('SELECT * FROM workspace_sites WHERE id=? AND teamId=? AND archived=0').get(siteId, teamId)
     if (!row) throw new UserError('Active website not found.', 404)
     return site.parse(row)
   }
@@ -348,7 +351,7 @@ export class Store {
     const existing = this.db.prepare('SELECT id,archived FROM sites WHERE teamId=? AND url=?').get(teamId, url)
     if (existing && !existing.archived && limitPages === undefined) return id.parse(existing.id)
     if (!this.localAudits && (!existing || existing.archived)) {
-      const active = this.db.prepare('SELECT COUNT(*) AS n FROM sites WHERE teamId=? AND archived=0').get(teamId)
+      const active = this.db.prepare('SELECT COUNT(*) AS n FROM workspace_sites WHERE teamId=? AND archived=0').get(teamId)
       if (Number(active?.n) >= maxSites) throw new UserError('Active website limit reached. Archive a site or change plan.', 409)
     }
     if (existing && this.busy(id.parse(existing.id))) throw new UserError('An audit is already in progress for this website.', 409)
@@ -381,7 +384,7 @@ export class Store {
 
   due(now = new Date()) {
     const jobs: Job[] = []
-    const rows = this.db.prepare('SELECT * FROM sites WHERE archived=0 AND nextRun<=?').all(now.toISOString())
+    const rows = this.db.prepare('SELECT * FROM workspace_sites WHERE archived=0 AND nextRun<=?').all(now.toISOString())
     for (const row of rows) {
       const source = site.parse(row)
       let failure: string | null = null
@@ -422,7 +425,7 @@ export class Store {
   }
 
   control(teamId: number, actor: Role, runId: number, data: z.infer<typeof crawlControl>) {
-    const row = this.db.prepare(`SELECT r.state,r.source,j.*,s.url FROM runs r JOIN sites s ON r.siteId=s.id
+    const row = this.db.prepare(`SELECT r.state,r.source,j.* FROM runs r JOIN workspace_sites s ON r.siteId=s.id
       JOIN crawl_jobs j ON j.runId=r.id WHERE r.id=? AND s.teamId=? AND s.archived=0`).get(runId, teamId)
     if (!row) throw new UserError('Active audit not found.', 404)
     if (actor === 'viewer' || (actor !== 'owner' && (row.source === 'schedule' || row.google || row.browser))) {
@@ -431,7 +434,7 @@ export class Store {
     const { command, authorized } = data
     const update = this.db.prepare('UPDATE runs SET state=?,progress=? WHERE id=?')
     if (command === 'resume' && row.state === 'paused') {
-      if (!authorized && !isExample(String(row.url))) throw new UserError('Confirm permission to resume this crawl.', 403)
+      if (!authorized) throw new UserError('Confirm permission to resume this crawl.', 403)
       this.checkLimit(teamId, id.parse(row.limitPages))
       if (row.browser && !this.localTools) throw new UserError('Browser replay is not available on this server.', 403)
       update.run('queued', 'Waiting to resume; robots.txt will be checked again', runId)
@@ -447,7 +450,7 @@ export class Store {
   }
 
   claim(runId: number) {
-    const row = this.db.prepare(`SELECT r.id,s.url,j.* FROM runs r JOIN sites s ON s.id=r.siteId
+    const row = this.db.prepare(`SELECT r.id,s.url,j.* FROM runs r JOIN workspace_sites s ON s.id=r.siteId
       JOIN crawl_jobs j ON j.runId=r.id WHERE r.id=? AND r.state='queued'`).get(runId)
     if (!row) return null
     const task = job.parse(row)
@@ -527,7 +530,7 @@ export class Store {
   }
 
   report(teamId: number, runId: number): Audit {
-    const row = this.db.prepare(`SELECT report FROM runs r JOIN sites s ON r.siteId=s.id WHERE s.teamId=? AND r.id=?`)
+    const row = this.db.prepare(`SELECT report FROM runs r JOIN workspace_sites s ON r.siteId=s.id WHERE s.teamId=? AND r.id=?`)
       .get(teamId, runId)
     if (!row?.report) throw new UserError('Audit report not found or not ready.', 404)
     return JSON.parse(String(row.report))
@@ -692,7 +695,7 @@ export class Store {
   }
 
   evidence(teamId: number, evidenceId: number): Evidence {
-    const row = this.db.prepare(`SELECT result FROM evidence e JOIN sites s ON e.siteId=s.id WHERE teamId=? AND e.id=?`)
+    const row = this.db.prepare(`SELECT result FROM evidence e JOIN workspace_sites s ON e.siteId=s.id WHERE teamId=? AND e.id=?`)
       .get(teamId, evidenceId)
     if (!row) throw new UserError('Evidence not found.', 404)
     return JSON.parse(String(row.result))

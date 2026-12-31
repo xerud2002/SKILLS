@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { auditWebsite } from '../src/audit.ts'
-import { allFindings, compareAudits, exampleUrl, peerUrl, recheckRule } from '../src/contracts.ts'
+import { allFindings, compareAudits, recheckRule } from '../src/contracts.ts'
 import { answerQuestion } from '../src/conversation.ts'
 import { funnel, headDraft, repairBrief } from '../src/guidance.ts'
 import { actionPlan, benchmark, expertChecks, journeySignals, renderRows, retest, siteStructure } from '../src/insights.ts'
 import { proposePatch, routeCandidates, sourceProject, templateHints } from '../src/patches.ts'
 import { recommend } from '../src/recommend.ts'
-import { aboutSource } from '../src/sampleSource.ts'
+import { aboutSource, exampleGet, exampleUrl, fixtureAudit, peerUrl } from '../src/preflightFixtures.ts'
 import { bottlenecks, editorialPlan, landingAdvice } from '../src/strategy.ts'
 import { publicAddress, startUrl } from '../src/transport.ts'
 import type { ResponseData, Transport } from '../src/transport.ts'
@@ -102,7 +102,7 @@ test('source markup, schema and accessibility findings are evidence, not rendere
 })
 
 test('HTML proposals are tied to the saved page, escaped, reversible and verified against the source inspector', async () => {
-  const audit = await auditWebsite(exampleUrl, 5, false, () => {})
+  const audit = await fixtureAudit()
   const page = audit.pages.find(p => p.url.endsWith('/about'))!
   const original = '\uFEFF' + aboutSource.replaceAll('\n', '\r\n')
   const path = 'about/index.html'
@@ -274,14 +274,14 @@ test('the sampled link map locates the source of a gone link without counting re
 })
 
 test('editorial hypotheses separate overlapping titles, alternate pages and unsampled topics from measured evidence', async () => {
-  const audit = await auditWebsite(exampleUrl, 5, false, () => {})
-  const peer = await auditWebsite(peerUrl, 5, false, () => {})
+  const audit = await fixtureAudit()
+  const peer = await fixtureAudit(peerUrl)
   const plan = editorialPlan(audit, 'Guides\nTrail maps\nHarbor walks\nAbout us', peer)
   assert.deepEqual(plan.rows?.map(row => [row.decision, row.matches, row.other]), [
     ['Overlap candidate', 2, 0], ['Confirm exclusions', 0, 0], ['Potential gap', 0, 1], ['Align the page promise', 1, 0],
   ])
   assert.equal(plan.rows?.[1]?.excluded, 1)
-  assert.match(plan.brief!, /https:\/\/example\.test\/guides/)
+  assert.match(plan.brief!, /https:\/\/example\.org\/guides/)
   assert.ok(editorialPlan({ ...audit, pages: [] }, 'guides').error)
   assert.ok(editorialPlan(audit, 'topic\n'.repeat(21)).error)
 })
@@ -319,13 +319,12 @@ test('link and sitemap retests withhold results for denied, conditional and temp
   assert.deepEqual(retest(sitemap, before, available).notSeen, [input + 'target'])
 })
 
-test('the example never goes online; a smaller sample is not credited for fixes on missing pages', async () => {
-  const offline = async () => { throw new Error('Unexpected outbound request') }
-  const full = await auditWebsite(exampleUrl, 5, false, () => {}, offline)
-  const peer = await auditWebsite(peerUrl, 5, true, () => {}, offline)
+test('a smaller sample is not credited for fixes on missing pages', async () => {
+  const full = await fixtureAudit()
+  const peer = await auditWebsite(peerUrl, 5, true, () => {}, exampleGet)
   assert.deepEqual(peer.pages.map(page => page.url), [peerUrl, peerUrl + 'walks'])
   assert.equal(peer.vitals.field, null)
-  const smaller = await auditWebsite(exampleUrl, 1, false, () => {}, offline)
+  const smaller = await fixtureAudit(exampleUrl, 1)
   assert.equal(full.index?.records, 5)
   assert.equal(smaller.pages.length, 1)
   assert.ok(allFindings(full).some(f => f.code === 'target_conflict' && f.url.endsWith('/old-map')))
@@ -340,7 +339,7 @@ test('the example never goes online; a smaller sample is not credited for fixes 
 })
 
 test('earlier collectors, missing markup and changed samples do not create false source changes', async () => {
-  const current = await auditWebsite(exampleUrl, 5, false, () => {})
+  const current = await fixtureAudit()
   const legacy = structuredClone(current)
   for (const page of legacy.pages) {
     if (page.html) delete page.html.signals
@@ -382,7 +381,7 @@ test('a destination conflict needs a fresh trace to a usable target, not just a 
 })
 
 test('a field retest needs the same device and metric in a new non-overlapping period', async () => {
-  const audit = await auditWebsite(exampleUrl, 1, false, () => {})
+  const audit = await fixtureAudit(exampleUrl, 1)
   const field = { period: '2026-08-01 to 2026-08-28', device: 'PHONE', inpMs: 220, cls: 0, lcpMs: null }
   audit.vitals.field = field
   const next = structuredClone(audit)
@@ -410,9 +409,9 @@ test('the review builds escaped, non-executing metadata and a scoped implementat
   for (const image of ['javascript:alert(1)', 'http://example.test/image', input + '?private=1', 'https://name@example.test/']) {
     assert.ok(headDraft('Name', 'Summary', { url: input, type: 'article', image }).error)
   }
-  const audit = await auditWebsite(exampleUrl, 5, false, () => {})
+  const audit = await fixtureAudit()
   const brief = repairBrief(audit, actionPlan(audit).filter(item => item.code === 'title'))
-  assert.match(brief, /example\.test\/about/)
+  assert.match(brief, /example\.org\/about/)
   assert.match(brief, /<title>/)
   assert.match(brief, /Rollback:/)
   assert.doesNotMatch(brief, /target_conflict|harbor\.test/)
@@ -562,8 +561,8 @@ test('plans group repeated findings, rank by priority and include counts beyond 
 })
 
 test('competitor rates use eligible denominators and CrUX comparisons require the same device and period', async () => {
-  const audit = await auditWebsite(exampleUrl, 5, false, () => {})
-  const peer = await auditWebsite(peerUrl, 5, false, () => {})
+  const audit = await fixtureAudit()
+  const peer = await fixtureAudit(peerUrl)
   const rows = benchmark(audit, peer).rows
   assert.deepEqual(rows.find(row => row.label.startsWith('Title')), {
     label: 'Title issues / HTML', current: '1/4 (25%)', peer: '0/2 (0%)',
@@ -580,14 +579,14 @@ test('competitor rates use eligible denominators and CrUX comparisons require th
 })
 
 test('optional AI gets only known codes, priorities and counts and must cite real findings', async () => {
-  const audit = await auditWebsite(exampleUrl, 5, false, () => {})
+  const audit = await fixtureAudit()
   const idea = { code: 'title', action: 'Write a distinct page title.', verify: 'Read the next response.' }
   const answer = (code: string) => Response.json({ done: true, response: JSON.stringify({ suggestions: [{ ...idea, code }] }) })
   const ideas = await recommend(audit, 'fixture', async (url, options) => {
     assert.equal(url, 'http://127.0.0.1:11434/api/generate')
     assert.equal(options?.redirect, 'error')
     const payload = JSON.parse(String(options?.body))
-    assert.doesNotMatch(JSON.stringify(payload), /example\.test|Northwind|City guides/)
+    assert.doesNotMatch(JSON.stringify(payload), /example\.org|Northwind|City guides/)
     for (const row of JSON.parse(payload.prompt)) assert.deepEqual(Object.keys(row), ['code', 'severity', 'count'])
     return answer('title')
   })
@@ -606,8 +605,8 @@ test('optional AI gets only known codes, priorities and counts and must cite rea
 })
 
 test('the conversation uses the selected audit, follows a finding and distinguishes missing evidence', async () => {
-  const audit = await auditWebsite(exampleUrl, 5, false, () => {})
-  const peer = await auditWebsite(peerUrl, 5, false, () => {})
+  const audit = await fixtureAudit()
+  const peer = await fixtureAudit(peerUrl)
   const ask = (text: string, selected = '') => answerQuestion(text, { audit, selected })
   assert.equal(ask('Which problems should I fix first?').focus?.code, 'target_conflict')
   const title = ask('Explain the page title')

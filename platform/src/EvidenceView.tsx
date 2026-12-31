@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { ArrowLeft, ArrowRight, CheckCircle2, Plus, Upload } from 'lucide-react'
-import { evidenceNames, hasExampleEvidence, isExample, latestGoogleEnd } from './contracts.ts'
+import { evidenceNames, latestGoogleEnd } from './contracts.ts'
 import type { Audit, Evidence, EvidenceKind, Providers, SearchResult, Session, Site, Workspace } from './contracts.ts'
 import { IndexSummary, VitalsSummary } from './Report.tsx'
 import { base, dateLabel, DownloadFile, errorMessage, go, Loading, Message, post, TrafficRows, useRemote } from './ui.tsx'
@@ -132,12 +132,12 @@ function Answers({ count, setCount }: { count: number; setCount: (n: number) => 
   return <>
     <p>Use one entry per authorized capture. Enter IDs only, never the prompt or answer. Use a consistent reporting time zone and date.</p>
     {Array.from({ length: count }, (_, i) => <fieldset className="form-grid" key={i}><legend>Answer {i + 1}</legend>
-      <label className="field">Run ID<input name={`run${i}`} required placeholder="run-1"/></label>
-      <label className="field">Engine label<input name={`engine${i}`} required placeholder="ExampleAI"/></label>
-      <label className="field">Market<input name={`market${i}`} required pattern="[A-Z]{2}" placeholder="GB"/></label>
+      <label className="field">Run ID<input name={`run${i}`} required/></label>
+      <label className="field">Engine label<input name={`engine${i}`} required/></label>
+      <label className="field">Market<input name={`market${i}`} required pattern="[A-Z]{2}" placeholder="Two-letter code"/></label>
       <label className="field">Date<input name={`date${i}`} type="date" required/></label>
-      <label className="field">Prompt ID<input name={`prompt${i}`} required placeholder="p1"/></label>
-      <label className="field">Capture ID<input name={`evidence${i}`} placeholder="cap-1"/></label>
+      <label className="field">Prompt ID<input name={`prompt${i}`} required/></label>
+      <label className="field">Capture ID<input name={`evidence${i}`}/></label>
       <label className="field">Status<select name={`status${i}`}><option>complete</option><option>partial</option><option>failed</option></select></label>
       <label className="field">Brand in text<select name={`mention${i}`}><option>unknown</option><option>yes</option><option>no</option></select></label>
       <label className="field full">Displayed source URLs (one per line)<textarea name={`sources${i}`} rows={2}/></label>
@@ -168,7 +168,7 @@ function ImportForm({ kind, site, team, providers, refresh, verified }: {
   verified: Session['verified']
 }) {
   const googleOnly = kind === 'analytics' || kind === 'inspection'
-  const live = (kind === 'search' || googleOnly) && !isExample(site.url) && team.role === 'owner' && providers.search
+  const live = (kind === 'search' || googleOnly) && team.role === 'owner' && providers.search
   const [mode, setMode] = useState<'file' | 'manual' | 'google'>(live ? 'google' : 'file')
   const [includeData, setIncludeData] = useState(false)
   const [count, setCount] = useState(1)
@@ -178,7 +178,7 @@ function ImportForm({ kind, site, team, providers, refresh, verified }: {
   const checkOnly = kind === 'search' && !includeData
   const latest = latestGoogleEnd()
   if (googleOnly && !live) return <div className="hint">
-    {isExample(site.url) ? 'Google reads are unavailable for offline examples.' : team.role !== 'owner' ?
+    {team.role !== 'owner' ?
       'A workspace owner can authorize a read.' :
       <a className="link" href={`#${team.id}/connections/${site.id}`}>Configure Google OAuth in Connections <ArrowRight/></a>}
   </div>
@@ -240,7 +240,7 @@ function ImportForm({ kind, site, team, providers, refresh, verified }: {
         </> : <>
           <label className="field">Search Console property<input required name="property" maxLength={2048}
             defaultValue={verified?.property ?? `${target.origin}/`}/></label>
-          <p>Use the exact URL prefix including its trailing slash, or the verified Domain property, for example <code>sc-domain:example.org</code>.</p>
+          <p>Use the exact URL prefix including its trailing slash, or the verified Domain property starting with <code>sc-domain:</code>.</p>
           {verified && <p role="status" className="hint">Google confirmed read access to {verified.property} at {dateLabel(verified.checked)}.
             No traffic imported. Select Also compare traffic and authorize again to save counts.</p>}
         </>}
@@ -266,15 +266,15 @@ function ImportForm({ kind, site, team, providers, refresh, verified }: {
           <label className="field">Group by<select name="by">{['key', 'country', 'device', 'page', 'query'].map(key => <option key={key}>{key}</option>)}</select></label>
         </div>
         {!live && <p className="muted">Google OAuth requires a public project and owner access.{' '}
-          {!isExample(site.url) && <a className="link" href={`#${team.id}/connections/${site.id}`}>Connection guide <ArrowRight/></a>}</p>}
+          <a className="link" href={`#${team.id}/connections/${site.id}`}>Connection guide <ArrowRight/></a></p>}
       </>}
       {kind === 'citations' && <>
         {mode === 'manual' ? <Answers count={count} setCount={setCount}/> : <FileInput name="ledger" text="Answer ledger CSV"/>}
         <details><summary>Compare two cohorts (optional)</summary>
           <p>Use engine:market:YYYY-MM-DD labels differing in one dimension only.</p>
           <div className="form-grid">
-            <label className="field">First cohort<input name="left" placeholder="ExampleAI:GB:2026-12-01"/></label>
-            <label className="field">Second cohort<input name="right" placeholder="ExampleAI:IE:2026-12-01"/></label>
+            <label className="field">First cohort<input name="left" placeholder="Engine:CC:YYYY-MM-DD"/></label>
+            <label className="field">Second cohort<input name="right" placeholder="Engine:CC:YYYY-MM-DD"/></label>
           </div>
         </details>
       </>}
@@ -286,10 +286,10 @@ function ImportForm({ kind, site, team, providers, refresh, verified }: {
   </section>
 }
 
-export function EvidenceView({ team, providers, verified, kind, id, siteId, refresh, start }: {
+export function EvidenceView({ team, providers, verified, kind, id, siteId, refresh }: {
   team: Workspace; providers: Providers; verified: Session['verified']; kind: Exclude<EvidenceKind, 'traffic' | 'seo'>; id?: number | undefined
   siteId?: number | undefined
-  refresh: () => void; start: () => void
+  refresh: () => void
 }) {
   const active = team.sites.filter(s => !s.archived)
   const selected = siteId ?? active.find(s => s.id === verified?.siteId)?.id ?? active[0]?.id ?? team.sites[0]?.id
@@ -301,19 +301,12 @@ export function EvidenceView({ team, providers, verified, kind, id, siteId, refr
     <div>
       {id && site && <button className="link back" onClick={() => go(team.id, `${kind}/${site.id}`)}><ArrowLeft/>Back to evidence</button>}
       <h1>{evidenceNames[kind]}</h1><p className="muted lead">{help[kind]}</p>
-      {team.id > 0 && site && !site.archived && !isExample(site.url) && (kind === 'inspection' || kind === 'search') &&
+      {site && !site.archived && (kind === 'inspection' || kind === 'search') &&
         <a className="link" href={`#${team.id}/indexing/${site.id}`}>Compare indexing reports <ArrowRight/></a>}
-      {site && !site.archived && !isExample(site.url) && kind === 'analytics' &&
+      {site && !site.archived && kind === 'analytics' &&
         <a className="link" href={`#${team.id}/traffic/${site.id}`}>Compare GA4 sources, clicks and key events <ArrowRight/></a>}
     </div>
-    {!team.id ? <>
-      <section className="card padded section-head"><div><h2>Example workspace</h2>
-        <p className="muted">{!hasExampleEvidence(kind) ? 'No live Google measurements are available in this example.' :
-          'The results below come from a synthetic sample processed locally.'}</p></div>
-        <button className="button primary" onClick={start}>Use my evidence <ArrowRight/></button>
-      </section>
-      {hasExampleEvidence(kind) && <Results team={team} path={`/api/example/evidence/${kind}`}/>}
-    </> : current && site ? <>
+    {current && site ? <>
       <div className="meta"><span className="exact-url"><CheckCircle2/>{site.url}</span><span>{current.source}</span><span>Saved {dateLabel(current.created)}</span>
         {!site.archived && <>
           <a className="link" href={`#${team.id}/review/${site.id}`}>Site review <ArrowRight/></a>

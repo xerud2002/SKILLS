@@ -139,9 +139,9 @@ function MetadataEditor({ page }: { page: PageObservation }) {
         <label className="check"><input type="checkbox" checked={share} onChange={e => setShare(e.target.checked)}/>Include Open Graph tags</label>
         {share && <>
           <label className="field">Approved public page URL<input value={url} maxLength={2048} autoComplete="off"
-            placeholder="https://example.test/page" onChange={e => setUrl(e.target.value)}/></label>
+            placeholder="Public page URL" onChange={e => setUrl(e.target.value)}/></label>
           <label className="field">Licensed image URL<input value={image} maxLength={2048} autoComplete="off"
-            placeholder="https://example.test/image.jpg" onChange={e => setImage(e.target.value)}/></label>
+            placeholder="Public image URL" onChange={e => setImage(e.target.value)}/></label>
           <label className="check"><input type="checkbox" checked={article} onChange={e => setArticle(e.target.checked)}/>Use article rather than website type</label>
         </>}
       </div>

@@ -121,7 +121,7 @@ function WebsiteForm({ team, refresh }: { team: Workspace; refresh: () => void }
   }
   return <form className="form" onSubmit={save}>
     <label className="field">Public website URL<input inputMode="url" required maxLength={2048} value={url}
-      placeholder="https://yourwebsite.com/" onChange={event => setUrl(event.target.value)}/></label>
+      placeholder="Enter the public starting URL" onChange={event => setUrl(event.target.value)}/></label>
     <label className="check" key={url}><input type="checkbox" name="authorized" required/>
       I can save this public address and share its reports with this workspace. No private data or query parameters.</label>
     <Message text={error}/>
@@ -246,8 +246,8 @@ function DataForSeoSetup({ team, refresh }: { team: Workspace | null; refresh: (
   </section>
 }
 
-export function Connections({ team, providers, start, reload, refresh, refreshing, siteId, examples }: {
-  team: Workspace | null; siteId?: number | undefined; examples?: boolean; providers: Providers; start: (url?: string) => void
+export function Connections({ team, providers, start, reload, refresh, refreshing, siteId }: {
+  team: Workspace | null; siteId?: number | undefined; providers: Providers; start: (url?: string) => void
   reload: () => void; refresh: () => void; refreshing: boolean
 }) {
   const [refreshed, setRefreshed] = useState(false)
@@ -260,7 +260,7 @@ export function Connections({ team, providers, start, reload, refresh, refreshin
   const owner = team?.role === 'owner'
   const active = team?.sites.filter(site => !site.archived) ?? []
   const site = siteId === undefined ? active[0] : active.find(site => site.id === siteId)
-  const command = owner && team?.windowsInstance && !examples ?
+  const command = owner && team?.windowsInstance ?
     `npm.cmd run connect -- -Port ${location.port} -Workspace ${team.id} -Instance ${team.windowsInstance}` : ''
   const guides = setupGuide(providers)
   const services = guides.filter(g => g.configured !== null)
@@ -309,7 +309,7 @@ export function Connections({ team, providers, start, reload, refresh, refreshin
     {!team ? <section className="card padded"><h2>First, sign in to Sitefold</h2>
       <p>Save your public URL, then choose a source. A technical audit needs no Google account.</p>
       <button className="button primary" onClick={() => start()}>Open workspace <ArrowRight/></button>
-    </section> : examples ? <p className="hint">Google is unavailable for offline examples. <a className="link" href={`/#${team.id}/connections`}>Open real connections</a></p> :
+    </section> :
       <section className="card padded">
         <div className="section-head"><h2>Your website</h2>
           {active.length > 0 && <label className="field narrow">Select website<select value={site?.id ?? ''}
@@ -370,7 +370,7 @@ export function Connections({ team, providers, start, reload, refresh, refreshin
         <small>Includes setting names, never their values.</small>
       </div>}
     </section>
-    {!examples && <section className="card padded">
+    <section className="card padded">
       <h2>Traffic, listings &amp; conversions</h2>
       <p>Open Traffic &amp; conversions after saving a site. Settings are not proof of access. Only the source you authorize is contacted.</p>
       <div className="feed-grid">
@@ -407,14 +407,14 @@ export function Connections({ team, providers, start, reload, refresh, refreshin
       </div>
       <p className="hint">Without an API, use the blank aggregate CSV in the traffic dashboard. Enter totals only, not raw ad, CRM or customer files.
         Independent Business Profile counts stay in the browser.</p>
-    </section>}
-    {!examples && <DataForSeoSetup team={team} refresh={refresh}/>}
+    </section>
+    <DataForSeoSetup team={team} refresh={refresh}/>
     <div className="split">
       {guides.map(({ id, name, icon: Icon, configured, goal, setup, variables, check, alternative }) =>
         <section key={id} className="card padded">
           <div className="section-head">
             <h2><Icon size={19}/>{id === 'search' ? 'Google OAuth' : name}</h2>
-            <span className={configured ? 'demo-tag' : 'counter'}>{status(configured)}</span>
+            <span className={configured ? 'status-tag' : 'counter'}>{status(configured)}</span>
           </div>
           <p><strong>{goal}</strong></p>
           {configured === null ? <p>Local AI is disabled on private HTTPS servers.</p> : <>
@@ -427,7 +427,7 @@ export function Connections({ team, providers, start, reload, refresh, refreshin
             </details>
           </>}
           <p className="muted">{alternative}</p>
-          {id === 'search' && team && site && !examples && <a className="link" href={`#${team.id}/search/${site.id}`}>Open Search Console <ArrowRight/></a>}
+          {id === 'search' && team && site && <a className="link" href={`#${team.id}/search/${site.id}`}>Open Search Console <ArrowRight/></a>}
           {id === 'localAI' && owner && configured && <>
             <button className="button" disabled={checking || refreshing} onClick={checkModel}>
               {checking ? 'Checking…' : 'Check local model'}

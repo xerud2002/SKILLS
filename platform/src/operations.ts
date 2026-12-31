@@ -1,7 +1,6 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { backup, DatabaseSync } from 'node:sqlite'
-import { exampleUrl } from './contracts.ts'
 import { dataForSeoBindings } from './dataforseo.ts'
 import { UserError } from './errors.ts'
 import { firebaseBindings } from './firebase.ts'
@@ -66,8 +65,8 @@ async function preflight() {
   const config = settings()
   firebaseBindings(process.env)
   dataForSeoBindings(process.env)
-  const [{ auditWebsite }, { exampleEvidence }, { pdf }, { Store }] = await Promise.all([
-    import('./audit.ts'), import('./example.ts'), import('./pdf.ts'), import('./store.ts'),
+  const [{ exampleEvidence, exampleUrl, fixtureAudit }, { pdf }, { Store }] = await Promise.all([
+    import('./preflightFixtures.ts'), import('./pdf.ts'), import('./store.ts'),
   ])
   const html = readFileSync(join(dashboard, 'index.html'), 'utf8')
   const assets = Array.from(html.matchAll(/(?:src|href)="\/(assets\/[^"]+|mark\.svg)"/g), match => match[1]!)
@@ -82,7 +81,7 @@ async function preflight() {
   }
   const store = new Store(':memory:')
   try { verify(store.db) } finally { store.db.close() }
-  const audit = await auditWebsite(exampleUrl, 5, false, () => {}, undefined, { browser: true })
+  const audit = await fixtureAudit(exampleUrl, 5, true)
   if (!audit.index || !audit.browser?.lab || audit.browser.html.missingAlt !== 0 || audit.notes.length) {
     throw new UserError(`Synthetic audit, browser or Lighthouse check failed. ${audit.notes.join(' ')}`)
   }

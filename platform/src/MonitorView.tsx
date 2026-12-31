@@ -13,7 +13,7 @@ function Alerts({ team, sites, refresh, choose }: MonitorProps) {
   const [error, setError] = useState('')
   const path = `${base(team.id)}/alerts`
   const open = sites.reduce((n, site) => n + (site.openAlerts ?? 0), 0)
-  const { data, error: readError, refreshing } = useRemote<AuditAlert[]>(team.id ? path : null, open)
+  const { data, error: readError, refreshing } = useRemote<AuditAlert[]>(path, open)
   const names = new Map(sites.map(site => [site.id, shortUrl(site.url)]))
   const visible = data?.filter(event => names.has(event.siteId) && Boolean(event.reviewed) === reviewed) ?? []
   async function acknowledge(id: number) {
@@ -34,8 +34,7 @@ function Alerts({ team, sites, refresh, choose }: MonitorProps) {
     <p>All {sites.length} active websites &middot; {sites.filter(s => s.schedule !== 'off').length} scheduled.
       Alerts stay in this workspace. Reviewing one does not resolve a finding.</p>
     <Message text={readError || error}/>
-    {!team.id ? <p className="hint">Sign in to keep a history of changes, incomplete audits and skipped checks.</p> :
-      !readError && !visible.length && <p role="status" className="hint">{refreshing ? 'Reading alerts...' :
+    {!readError && !visible.length && <p role="status" className="hint">{refreshing ? 'Reading alerts...' :
         `No ${reviewed ? 'reviewed' : 'open'} alerts. This does not mean all checks passed.`}</p>}
     <Paged rows={visible} key={String(reviewed)}>{event =>
       <article className="reading-note" key={event.id}>
@@ -87,8 +86,7 @@ function Trends({ reports, teamId }: { reports: CountedRun[]; teamId: number }) 
       {' '}Only shared, checked HTML counts for finding changes. Missing pages do not prove repairs.</p>
     <div className="actions report-actions">
       <DownloadFile name={`sitefold-trends-${last.siteId}.csv`} text={trendCsv(reports)}>Export trends CSV</DownloadFile>
-      <DownloadFile name="sitefold-monitoring.pdf" src={teamId ?
-        `${base(teamId)}/audits/${last.id}/report.pdf` : '/api/example/report.pdf'}>Latest report PDF</DownloadFile>
+      <DownloadFile name="sitefold-monitoring.pdf" src={`${base(teamId)}/audits/${last.id}/report.pdf`}>Latest report PDF</DownloadFile>
     </div>
   </>
 }

@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react'
 import {
   ArrowRight, CheckCircle2, ChevronRight, CircleAlert, Clock3,
-  Globe, Info, Layers3, ListFilter, Plus, RefreshCw, Search, Sparkles,
+  Globe, Info, Layers3, ListFilter, RefreshCw, Search, Sparkles,
 } from 'lucide-react'
-import { allFindings, auditMode, categories, compareAudits, exampleUrl, goodP75, isExample, peerUrl, pendingRun, severities } from './contracts.ts'
+import { allFindings, auditMode, categories, compareAudits, goodP75, pendingRun, severities } from './contracts.ts'
 import type { Audit, CrawlCounts, IndexResult, Lab, PageObservation, Providers, Run, Suggestion, Vitals, Workspace } from './contracts.ts'
 import { actionPlan, benchmark, renderRows, siteStructure } from './insights.ts'
 import { guidance } from './guidance.ts'
@@ -303,8 +303,8 @@ function Counters({ counts }: { counts: CrawlCounts }) {
   </dl>
 }
 
-function Progress({ path, team, run, offline, refresh }: {
-  path: string; team: Workspace; run: Run; offline: boolean; refresh: () => void
+function Progress({ path, team, run, refresh }: {
+  path: string; team: Workspace; run: Run; refresh: () => void
 }) {
   const [error, setError] = useState('')
   const [sending, setSending] = useState(false)
@@ -337,9 +337,9 @@ function Progress({ path, team, run, offline, refresh }: {
       Replay is skipped if the first URL was already saved.</p>}
     <Message text={error}/>
     {editor && run.state !== 'cancelling' && <div className="actions">
-      {paused && !offline && <label className="check"><input type="checkbox" checked={allowed}
+      {paused && <label className="check"><input type="checkbox" checked={allowed}
         onChange={e => setAllowed(e.target.checked)}/>I still have permission for this audit and its original scope.</label>}
-      {paused ? <button className="button primary" disabled={sending || (!offline && !allowed)} onClick={() => control('resume')}>Resume audit</button> :
+      {paused ? <button className="button primary" disabled={sending || !allowed} onClick={() => control('resume')}>Resume audit</button> :
         !finishing && run.state !== 'pausing' && <button className="button" disabled={sending} onClick={() => control('pause')}>Pause audit</button>}
       <button className="link" disabled={sending} onClick={() => setConfirm(true)}>Cancel audit</button>
     </div>}
@@ -387,13 +387,12 @@ function Competitors({ audit, team, path, start }: {
     <p>Compare saved reports from different hosts. No website requests are made here.</p>
     {available ? picker : <>
       <p className="muted">Run an authorized audit of another website in this workspace first.</p>
-      {team.role !== 'viewer' && <button className="link" onClick={() => start(isExample(audit.url) ? (audit.url === exampleUrl ? peerUrl : exampleUrl) : '')}>
-        {isExample(audit.url) ? 'Try the other offline example' : 'Add another website'} <ArrowRight/></button>}
+      {team.role !== 'viewer' && <button className="link" onClick={() => start()}>Add another website <ArrowRight/></button>}
     </>}
     {comparison && peer && <>
       <div className="split benchmark-sites">
         {[audit, peer].map((report, i) => <div key={report.url} className="hint">
-          {i ? 'Other website' : 'This website'}{isExample(report.url) && ' / Synthetic'}
+          {i ? 'Other website' : 'This website'}
           <h3>{shortUrl(report.url)}</h3>{dateLabel(report.captured)} &middot; {report.pages.length} URL records
         </div>)}
       </div>
@@ -407,14 +406,13 @@ function Competitors({ audit, team, path, start }: {
   </section>
 }
 
-type ReportProps = { team: Workspace; run: Run; sample: Audit | null; providers: Providers; start: (url?: string) => void; refresh: () => void }
+type ReportProps = { team: Workspace; run: Run; providers: Providers; start: (url?: string) => void; refresh: () => void }
 
-export function Report({ team, run, sample, providers, start, refresh }: ReportProps) {
+export function Report({ team, run, providers, start, refresh }: ReportProps) {
   const [tab, setTab] = useState<typeof tabs[number]>('Overview')
   const site = team.sites.find(s => s.id === run.siteId)
-  const path = sample ? '/api/example' : `${base(team.id)}/audits/${run.id}`
-  const { data, error } = useRemote<Audit>(sample || run.findings === null ? null : path)
-  const audit = sample ?? data
+  const path = `${base(team.id)}/audits/${run.id}`
+  const { data: audit, error } = useRemote<Audit>(run.findings === null ? null : path)
   if (!site) return <Message text="Website not found."/>
   const performance = tab === 'Performance'
   const busy = team.runs.some(r => r.siteId === site.id && pendingRun(r))
@@ -423,8 +421,7 @@ export function Report({ team, run, sample, providers, start, refresh }: ReportP
       <div className="site-heading">
         <span className="site-tile"><Globe/></span>
         <div>
-          <div className="site-title"><h1>{shortUrl(site.url)}</h1>
-            {isExample(site.url) && <span className="demo-tag">Example</span>}</div>
+          <div className="site-title"><h1>{shortUrl(site.url)}</h1></div>
           <div className="meta">
             {run.state === 'complete' ? <span className="good"><CheckCircle2/>Completed</span> :
               <span><CircleAlert/>{run.state}</span>}
@@ -436,13 +433,13 @@ export function Report({ team, run, sample, providers, start, refresh }: ReportP
       <div className="actions">
         {audit && !site.archived && <a className="button" href={`#${team.id}/review/${site.id}`}>Site review <ArrowRight/></a>}
         {audit && <DownloadFile src={`${path}/report.pdf`} name="website-audit.pdf">Export PDF</DownloadFile>}
-        {(sample || team.role !== 'viewer') && <button className="button primary" disabled={busy} onClick={() => start(sample ? '' : site.url)}>
-          {sample ? <><Plus/>New audit</> : <><RefreshCw/>Run again</>}</button>}
+        {team.role !== 'viewer' && <button className="button primary" disabled={busy} onClick={() => start(site.url)}>
+          <RefreshCw/>Run again</button>}
       </div>
     </div>
     {run.state === 'failed' || error ? <Message text={error || run.progress}/> :
       run.state === 'cancelled' ? <p className="hint">{run.progress}</p> :
-      !audit ? <Progress path={path} run={run} team={team} offline={isExample(site.url)} refresh={refresh}/> : <>
+      !audit ? <Progress path={path} run={run} team={team} refresh={refresh}/> : <>
         <nav className="tabs" aria-label="Report sections">
           {tabs.map(name => <button className={name === tab ? 'active' : ''} aria-current={name === tab ? 'page' : undefined}
             key={name} onClick={() => setTab(name)}>{name}{name === 'Pages' && <span className="counter">{audit.pages.length}</span>}</button>)}
@@ -468,8 +465,8 @@ export function Report({ team, run, sample, providers, start, refresh }: ReportP
             <p>Up to {audit.limitPages} same-origin URLs. Public HTML does not establish owner intent or Google indexing.
               The action list shows up to three examples per reconciliation group. See full counts below.</p>
             <button className="link" onClick={() => go(team.id, `inventory/${site.id}`)}>Check an approved move map <ArrowRight/></button>
-            {!isExample(site.url) && !site.archived && <a className="link" href={`#${team.id}/inspection/${site.id}`}>URL Inspection <ArrowRight/></a>}
-            {!isExample(site.url) && !site.archived && <a className="link" href={`#${team.id}/indexing/${site.id}`}>Index history <ArrowRight/></a>}
+            {!site.archived && <a className="link" href={`#${team.id}/inspection/${site.id}`}>URL Inspection <ArrowRight/></a>}
+            {!site.archived && <a className="link" href={`#${team.id}/indexing/${site.id}`}>Index history <ArrowRight/></a>}
           </section>
           {audit.index ? <IndexSummary data={audit.index}/> : <Message text="Index reconciliation unavailable."/>}
         </div>}

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useMemo, useState } from 'react'
 import { ArrowRight, CalendarClock, ChevronRight, Clock3, Globe, Plus, RefreshCw } from 'lucide-react'
-import { evidenceNames, hasExampleEvidence, isExample, pendingRun } from './contracts.ts'
+import { evidenceNames, pendingRun } from './contracts.ts'
 import type { Audit, Evidence, EvidenceKind, FieldData, Run, Workspace } from './contracts.ts'
 import { AskSitefold } from './AskSitefold.tsx'
 import { FixQueue } from './FixQueue.tsx'
@@ -110,7 +110,7 @@ function EvidenceCard({ team, siteId, kind, audit }: { team: Workspace; siteId: 
   const name = evidenceNames[kind]
   const add = `#${team.id}/${kind}/${siteId}`
   const ownerOnly = kind === 'inspection' || kind === 'analytics' || kind === 'traffic' || kind === 'seo'
-  const editable = team.id > 0 && team.role !== 'viewer' && (!ownerOnly || team.role === 'owner')
+  const editable = team.role !== 'viewer' && (!ownerOnly || team.role === 'owner')
   return <div className="feed">
     <h3>{name}{kind === 'inspection' && ' / single URL'}</h3>
     {saved && <small>{saved.source} &middot; Saved {dateLabel(saved.created)}</small>}
@@ -118,22 +118,20 @@ function EvidenceCard({ team, siteId, kind, audit }: { team: Workspace; siteId: 
       <p role="status">Reading evidence...</p> : <p>No {kind === 'inspection' ? 'single URL' : name} evidence attached. This is not a zero result.</p>}
     <div className="actions">
       {kind === 'inspection' && <a className="link" href={`#${team.id}/indexing/${siteId}`}>Index history ({team.sites.find(s => s.id === siteId)?.indexReports ?? 0}) <ArrowRight/></a>}
-      {(saved || (!team.id && hasExampleEvidence(kind))) && <a className="link" href={saved ? `#${team.id}/evidence/${saved.id}` : add}>Open {name} <ArrowRight/></a>}
+      {saved && <a className="link" href={`#${team.id}/evidence/${saved.id}`}>Open {name} <ArrowRight/></a>}
       {editable && <a className="link" href={add}>Add {name} evidence <ArrowRight/></a>}
     </div>
   </div>
 }
 
 function LinkedEvidence({ team, siteId, audit }: { team: Workspace; siteId: number; audit?: Audit }) {
-  const example = isExample(team.sites.find(s => s.id === siteId)!.url)
   return <section className="card padded">
     <div className="section-head"><h2>Specialist evidence</h2>
-      {!example && <a className="link" href={`#${team.id}/connections/${siteId}`}>Data sources <ArrowRight/></a>}
+      <a className="link" href={`#${team.id}/connections/${siteId}`}>Data sources <ArrowRight/></a>
     </div>
-    <p className="muted">{team.id ? 'Most recently saved report per workflow for this website. Check its scope and dates separately from the audit.' :
-      'Independent synthetic examples processed by the local specialists. They do not describe actual traffic.'}</p>
-    <div className="feed-grid">{evidenceKinds.filter(kind => !example || hasExampleEvidence(kind) || kind === 'vitals')
-      .map(kind => <EvidenceCard key={kind} kind={kind} team={team} siteId={siteId} audit={audit}/>)}</div>
+    <p className="muted">Most recently saved report per workflow for this website. Check its scope and dates separately from the audit.</p>
+    <div className="feed-grid">{evidenceKinds.map(kind =>
+      <EvidenceCard key={kind} kind={kind} team={team} siteId={siteId} audit={audit}/>)}</div>
   </section>
 }
 
@@ -202,20 +200,19 @@ function ExpertChecks({ audit, items, filter }: { audit: Audit; items: Action[];
 }
 
 type ReviewProps = {
-  team: Workspace; sample: Audit | null; section: string | undefined; revision: number; refresh: () => void
+  team: Workspace; section: string | undefined; revision: number; refresh: () => void
   localAI: boolean; sourceRef: string | undefined
 }
 
-function ReviewPanel({ team, run, previous, sample, section, revision, refresh, busy, tracked, localAI, sourceRef }: ReviewProps & {
+function ReviewPanel({ team, run, previous, section, revision, refresh, busy, tracked, localAI, sourceRef }: ReviewProps & {
   run: Run; previous: Run | undefined; busy: boolean; tracked: number | null
 }) {
   const [selection, setSelection] = useState({ category: '', code: '' })
   const [goal, setGoal] = useState<Goal>('leads')
   const [address, setAddress] = useState('')
-  const { data, error } = useRemote<Audit>(team.id ? `${base(team.id)}/audits/${run.id}` : null)
+  const { data: audit, error } = useRemote<Audit>(`${base(team.id)}/audits/${run.id}`)
   const readTasks = section === 'fixes' && tracked !== null
   const tasks = useRemote<TrackedFix[]>(readTasks ? `${base(team.id)}/sites/${run.siteId}/fixes?runId=${run.id}` : null, revision)
-  const audit = sample ?? data
   const items = useMemo(() => audit ? actionPlan(audit) : [], [audit])
   if (error) return <Message text={error}/>
   if (!audit) return <Loading text="Reading the latest audit"/>
@@ -242,7 +239,7 @@ function ReviewPanel({ team, run, previous, sample, section, revision, refresh, 
     </nav>
     {tasks.error && <div className="actions"><Message text={`Task tracking unavailable. ${tasks.error}`}/>
       <button className="link" onClick={refresh}>Refresh review</button></div>}
-    {team.id > 0 && tracked === null && <Message text="Restart the updated Sitefold server to enable task tracking and new source checks."/>}
+    {tracked === null && <Message text="Restart the updated Sitefold server to enable task tracking and new source checks."/>}
     {run.state === 'partial' && <p className="hint partial-note">Partial report. Open the audit for collection limits and unavailable checks.</p>}
     {tab === 'overview' && <div className="stack">
       <Snapshot audit={audit} run={run} items={items} previous={previous} team={team} tracked={tracked} open={code => openQueue('', code)}/>
@@ -277,10 +274,10 @@ export function SiteReview({ siteId, start, ...props }: ReviewProps & { siteId: 
   const { team } = props
   const active = team.sites.filter(s => !s.archived)
   const site = siteId === undefined ? active[0] : active.find(s => s.id === siteId)
-  const editor = !team.id || team.role !== 'viewer'
+  const editor = team.role !== 'viewer'
   if (!site) return <section className="card empty">
     <Globe/><h1>Site review</h1>
-    <p>{siteId === undefined ? 'Start with an authorized audit or a local example.' : 'This website is not active in this workspace.'}</p>
+    <p>{siteId === undefined ? 'Save a website in Connections or start an authorized audit.' : 'This website is not active in this workspace.'}</p>
     {editor && <button className="button primary" onClick={() => start()}><Plus/>New audit</button>}
     <a className="link" href={`#${team.id}/sites`}>View websites <ArrowRight/></a>
   </section>
@@ -293,16 +290,15 @@ export function SiteReview({ siteId, start, ...props }: ReviewProps & { siteId: 
       <div className="site-heading">
         <span className="site-tile"><Globe/></span>
         <div>
-          <div className="site-title"><h1>{shortUrl(site.url)}</h1>
-            {isExample(site.url) && <span className="demo-tag">Example</span>}</div>
+          <div className="site-title"><h1>{shortUrl(site.url)}</h1></div>
           {run && <div className="meta"><Status run={run}/><span><Clock3/>#{run.id} &middot; {dateLabel(run.created)}</span>
             {site.nextRun && <span><CalendarClock/>{site.schedule} checks</span>}</div>}
         </div>
       </div>
       <div className="actions">
         {run && <a className="button" href={`#${team.id}/report/${run.id}`}>Open audit <ArrowRight/></a>}
-        {editor && <button className="button primary" disabled={busy} onClick={() => start(team.id ? site.url : '')}>
-          {team.id && run ? <><RefreshCw/>Run again</> : <><Plus/>New audit</>}</button>}
+        {editor && <button className="button primary" disabled={busy} onClick={() => start(site.url)}>
+          {run ? <><RefreshCw/>Run again</> : <><Plus/>New audit</>}</button>}
       </div>
     </div>
     {active.length > 1 && <label className="field narrow site-choice">Review website<select value={site.id}

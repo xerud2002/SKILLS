@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { bingReport } from '../src/bing.ts'
-import { exampleUrl } from '../src/contracts.ts'
 import type { InspectionResult } from '../src/contracts.ts'
 import { CrawlInterrupted } from '../src/crawl.ts'
 import { planSeo, readSeo } from '../src/dataforseo.ts'
 import { analyzeEvidence } from '../src/evidence.ts'
-import { exampleEvidence } from '../src/example.ts'
+import { exampleEvidence, fixtureAudit } from '../src/preflightFixtures.ts'
 import { readAnalytics } from '../src/googleReports.ts'
 import { indexPlan, indexVerdict } from '../src/indexHistory.ts'
 import { trafficByFinding } from '../src/insights.ts'
@@ -112,6 +111,8 @@ test('DataForSEO uses one SERP page, exact host and organic group rank; missing 
   await assert.rejects(search('bing', [match], { location_code: 2642 }), /unexpected/)
   await assert.rejects(search('google', [{ ...match, url: 'https://other.example.org/' }]), /unexpected/)
 })
+
+const exampleUrl = 'https://example.test/'
 
 test('the application runs the existing migration, Search Console and matched citation controls', async () => {
   const [inventory, search, answers] = await Promise.all([
@@ -295,7 +296,7 @@ test('the read-only Google request is bound to this session and consumes state o
 })
 
 test('opted-in Google measurements keep lab and field separate and flag only p75 above the thresholds', async t => {
-  const audit = await auditWebsite(exampleUrl, 1, false, () => {})
+  const audit = await fixtureAudit(undefined, 1)
   const page = audit.pages[0]!
   const requests: string[] = []
   t.mock.method(globalThis, 'fetch', async (url: URL, options: RequestInit) => {

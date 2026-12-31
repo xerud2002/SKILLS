@@ -1,7 +1,6 @@
 import { isAbsolute } from 'node:path'
 import { JWT } from 'google-auth-library'
 import { z } from 'zod'
-import { isExample } from './contracts.ts'
 import { UserError } from './errors.ts'
 import { privateJson } from './providerSettings.ts'
 import { providerJson, trafficRead, zone } from './providers.ts'
@@ -34,7 +33,12 @@ export function firebaseBindings(env: NodeJS.ProcessEnv) {
   const seen = new Set<string>()
   for (const entry of config.data) {
     const key = `${entry.instance}:${entry.workspace}:${entry.site}:${entry.engine}`
-    if (seen.has(key) || isExample(entry.url) || startUrl(entry.url).href !== entry.url || !isAbsolute(entry.keyFile)) {
+    let url: URL
+    try { url = startUrl(entry.url) } catch (error) {
+      if (error instanceof UserError) throw new UserError(`Invalid Firebase website. ${error.message}`)
+      throw error
+    }
+    if (seen.has(key) || url.href !== entry.url || !isAbsolute(entry.keyFile)) {
       throw new UserError('Use one Firebase binding per database, workspace, site and engine, with an exact public URL and absolute key path.')
     }
     seen.add(key)

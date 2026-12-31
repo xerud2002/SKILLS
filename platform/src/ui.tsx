@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Accessibility, Braces, CircleAlert, Download, FileText, Gauge, LoaderCircle, Route, Smartphone, X } from 'lucide-react'
-import { hasExampleEvidence } from './contracts.ts'
 import type { Audit, Evidence, EvidenceKind, PageTraffic, Run, Workspace } from './contracts.ts'
 
 export const categoryIcons = {
@@ -54,27 +53,26 @@ export function useRemote<T>(url: string | null, revision = 0) {
 
 export function useSiteEvidence(team: Workspace, siteId: number, kind: EvidenceKind, source?: string) {
   const saved = team.evidence.find(item => item.siteId === siteId && item.kind === kind && (!source || item.source === source))
-  const example = !team.id && !source && hasExampleEvidence(kind)
-  const path = saved ? `${base(team.id)}/evidence/${saved.id}` : example ? `/api/example/evidence/${kind}` : null
+  const path = saved ? `${base(team.id)}/evidence/${saved.id}` : null
   return { ...useRemote<Evidence>(path), saved, path }
 }
 
 export function usePeer(team: Workspace, audit: Audit) {
-  const [id, setId] = useState(team.id ? '' : 'demo')
+  const [id, setId] = useState('')
   const host = new URL(audit.url).hostname
   const sites = new Map(team.sites.filter(site => new URL(site.url).hostname !== host).map(site => [site.id, site]))
   const choices = team.runs.filter(run => sites.has(run.siteId) && run.findings !== null)
-  const path = !id ? null : id === 'demo' ? '/api/example/peer' : `${base(team.id)}/audits/${id}`
+  const path = id ? `${base(team.id)}/audits/${id}` : null
   const { data: peer, error, refreshing } = useRemote<Audit>(path)
   const picker = <>
-    {team.id > 0 && choices.length > 0 && <label className="field narrow">Other website and audit
+    {choices.length > 0 && <label className="field narrow">Other website and audit
       <select value={id} onChange={e => setId(e.target.value)}><option value="">Choose a saved audit</option>
         {choices.map(r => <option key={r.id} value={r.id}>{shortUrl(sites.get(r.siteId)!.url)} / {dateLabel(r.created)} / #{r.id}</option>)}
       </select></label>}
     <Message text={error}/>
     {id && !peer && !error && <Loading text="Loading comparison"/>}
   </>
-  return { id, peer, picker, available: choices.length > 0 || !team.id, loading: !!path && refreshing }
+  return { id, peer, picker, available: choices.length > 0, loading: !!path && refreshing }
 }
 
 export function Message({ text }: { text: string }) {

@@ -1,12 +1,11 @@
 import { setTimeout as wait } from 'node:timers/promises'
 import robotsParser from 'robots-parser'
-import { activeMinutes, fullLimit, isExample } from './contracts.ts'
+import { activeMinutes, fullLimit } from './contracts.ts'
 import type { Audit, PageObservation, Vitals } from './contracts.ts'
 import { checkBrowser } from './browser.ts'
 import { CrawlInterrupted, Frontier } from './crawl.ts'
 import type { Journal } from './crawl.ts'
 import { messageOf, UserError } from './errors.ts'
-import { exampleGet } from './example.ts'
 import { add, inspectHtml, reference } from './page.ts'
 import { readSitemaps } from './sitemap.ts'
 import { inventoryCsv, reconcile } from './skills.ts'
@@ -117,7 +116,6 @@ export async function auditWebsite(input: string, limitPages: number, google: bo
     throw new UserError(`Use a page limit from 1 to ${fullLimit}.`)
   }
   const root = startUrl(input)
-  const demo = isExample(root.href)
   const { journal } = extras
   const resumed = !!(extras.resume || journal?.seed)
   const started = Date.now()
@@ -127,7 +125,7 @@ export async function auditWebsite(input: string, limitPages: number, google: bo
   const timeout = `Collection reached its ${minutes}-minute active time limit.`
   const get: Transport = url => {
     journal?.check()
-    return demo ? exampleGet(url) : transport(url)
+    return transport(url)
   }
   progress('Checking robots.txt')
   const { policy, description } = await robotsPolicy(root, get)
@@ -138,7 +136,7 @@ export async function auditWebsite(input: string, limitPages: number, google: bo
     if (url.origin !== root.origin || !allowed(url.href)) throw new UserError('Outside the permitted crawl scope.')
     journal?.check()
     if (expired()) throw new UserError(timeout)
-    if (!demo && transport === publicGet) await wait(delay * 1_000)
+    if (transport === publicGet) await wait(delay * 1_000)
     if (expired()) throw new UserError(timeout)
     return get(url)
   }
@@ -269,7 +267,7 @@ export async function auditWebsite(input: string, limitPages: number, google: bo
   }
   journal?.check()
   // Provider configuration can change between stopping the server and resuming a job.
-  if (google && !demo && !stopped && !resumed && start?.html && transport === publicGet && extras.measure) {
+  if (google && !stopped && !resumed && start?.html && transport === publicGet && extras.measure) {
     progress('Requesting opted-in Google measurements')
     audit.vitals = await extras.measure(start, journal?.check)
   } else if (google) audit.vitals.notes.push('Google was not contacted: no eligible live measurement, collection stopped or resumed.')

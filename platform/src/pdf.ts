@@ -1,5 +1,5 @@
 import { chromium } from 'playwright-core'
-import { allFindings, isExample } from './contracts.ts'
+import { allFindings } from './contracts.ts'
 import type { Audit, Lab, Run } from './contracts.ts'
 import { UserError } from './errors.ts'
 import { actionPlan, benchmark, expertChecks, journeySignals, renderRows } from './insights.ts'
@@ -16,7 +16,7 @@ function labLine(label: string, lab: Lab | null) {
 function comparison(audit: Audit, peer: Audit) {
   const { rows, field } = benchmark(audit, peer)
   return `<h2>Competitor comparison</h2>
-    <p><b>Other website:</b> ${escape(peer.url)} ${isExample(peer.url) ? '(synthetic)' : ''} | ${escape(peer.captured)} | ${peer.pages.length} URL records</p>
+    <p><b>Other website:</b> ${escape(peer.url)} | ${escape(peer.captured)} | ${peer.pages.length} URL records</p>
     <p>Each rate uses eligible observations in its own sample. Different dates, templates or coverage can change rates.
       Lab tests are excluded. ${field ? `Matched field data: ${escape(field)}.` : 'No matching CrUX device and period.'}</p>
     <table><thead><tr><th>Measure</th><th>This website</th><th>Other website</th></tr></thead><tbody>
@@ -70,7 +70,7 @@ export function printable(audit: Audit, brand: string, peer?: Audit, history: Ru
     .inventory th:first-child{width:40%}.details th:first-child{width:28%}
     </style></head><body>
     <header><strong>${escape(brand || 'Sitefold')}</strong> &nbsp; / &nbsp; Website audit
-      <h1>${escape(audit.url)}</h1>${escape(audit.captured)}${isExample(audit.url) ? ' | Synthetic example' : ''}</header>
+      <h1>${escape(audit.url)}</h1>${escape(audit.captured)}</header>
     <h2>Executive summary</h2>
     <div class="numbers"><div><b>${audit.pages.length}</b>URL records</div><div><b>${html}</b>HTML pages</div>
       <div><b>${findings.length}</b>Listed findings</div><div><b>${high.length}</b>High priority actions</div></div>

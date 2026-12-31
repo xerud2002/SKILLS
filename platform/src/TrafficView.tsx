@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ArrowRight, Moon, Plus, Sun } from 'lucide-react'
-import { evidenceNames, isExample, latestGoogleEnd } from './contracts.ts'
+import { evidenceNames, latestGoogleEnd } from './contracts.ts'
 import type { EvidenceItem, Providers, Site, Workspace } from './contracts.ts'
 import { checkTrafficEnd, countsTemplate, fileSources, profileMetrics, readCounts, trafficNames, validTimeZone, windowsFor } from './traffic.ts'
 import type { BusinessReport, Period } from './traffic.ts'
@@ -211,7 +211,7 @@ function PrivateReport({ team, site, preview }: { team: Workspace; site: Site; p
 
 export default function TrafficView({ team, siteId, entry, providers, refresh, preview, business }: Props) {
   const [dark, setDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches)
-  const sites = team.sites.filter(s => !isExample(s.url))
+  const sites = team.sites
   const site = siteId === undefined ? sites.find(s => !s.archived) ?? sites[0] : sites.find(s => s.id === siteId)
   const history = team.evidence.filter(item => item.kind === 'traffic' && item.siteId === site?.id)
   const chosen = entry ?? history[0]

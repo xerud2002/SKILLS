@@ -1,9 +1,6 @@
 import type { SeoReport } from './seo.ts'
 import type { FirebaseEngine, TrafficReport } from './traffic.ts'
 
-export const exampleUrl = 'https://example.test/'
-export const peerUrl = 'https://harbor.test/'
-export const atlasUrl = 'https://atlas.test/'
 export const googleCallbackPath = '/api/google/callback'
 export const bingCallbackPath = '/api/bing/callback'
 export const googleSource = 'Google OAuth'
@@ -11,7 +8,6 @@ export const inspectionLimit = 2_000
 export const searchScope = 'https://www.googleapis.com/auth/webmasters.readonly'
 export const analyticsScope = 'https://www.googleapis.com/auth/analytics.readonly'
 export const businessScope = 'https://www.googleapis.com/auth/business.manage'
-export const isExample = (url: string) => url === exampleUrl || url === peerUrl || url === atlasUrl
 export function offsetDay(date: string, count: number) {
   const day = new Date(date)
   day.setUTCDate(day.getUTCDate() + count)
@@ -80,7 +76,6 @@ export const evidenceNames = {
   vitals: 'Performance',
 }
 export type EvidenceKind = keyof typeof evidenceNames
-export const hasExampleEvidence = (kind: EvidenceKind) => kind === 'inventory' || kind === 'search' || kind === 'citations'
 export type EvidenceItem = {
   id: number; siteId: number; kind: EvidenceKind; created: string; source: string
 }

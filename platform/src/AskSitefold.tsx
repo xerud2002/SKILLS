@@ -72,7 +72,7 @@ export function AskSitefold({ audit, team, run, previous, items, localAI, initia
           <option value="">First priority</option>
           {items.map(item => <option key={item.code} value={item.code}>{item.title} [{item.code}]</option>)}
         </select></label>
-        {team.id > 0 ? picker : <div className="hint">Comparison: synthetic Harbor example{picker}</div>}
+        {picker}
       </div>
       <Message text={earlier.error || traffic.error || ledger.error}/>
       {reading && <p role="status">Reading saved evidence before answering...</p>}

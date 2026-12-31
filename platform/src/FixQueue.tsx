@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ArrowRight, ChevronRight, ClipboardList } from 'lucide-react'
-import { categories, googleSource, isExample } from './contracts.ts'
+import { categories, googleSource } from './contracts.ts'
 import type { Audit, PageTraffic, Run, Workspace } from './contracts.ts'
 import { guidance, repairBrief } from './guidance.ts'
 import { fixStages, trafficByFinding } from './insights.ts'
@@ -108,12 +108,11 @@ export function FixQueue({ audit, team, run, items, fixes, busy, refresh, inspec
         {items.length > 0 && <DownloadFile name="website-repair-brief.txt" text={repairBrief(audit, items)}>Download repair brief</DownloadFile>}
       </div>
       <p>Priority first, then affected URLs. Owners and effort are estimates. The brief covers all current actions, not earlier tasks.</p>
-      <p className="muted">{!team.id ? 'Create a workspace and run an audit to track fixes.' :
-        !fixes ? 'Current actions are read-only while task tracking is unavailable.' :
+      <p className="muted">{!fixes ? 'Current actions are read-only while task tracking is unavailable.' :
         team.role === 'viewer' ? 'View only. An editor or owner can update tasks.' :
         'Track a rule across audits. Choose Ready for retest after making an approved change, then run another audit.'}
         {' '}Task stages do not change a website or certify a fix.</p>
-      {!isExample(audit.url) && <div className="hint">
+      <div className="hint">
         <Message text={search.error}/>
         {result && search.saved ? <>
           <a className="link" href={`#${team.id}/evidence/${search.saved.id}`}>Search Console &middot; Saved {dateLabel(search.saved.created)} <ArrowRight/></a>
@@ -124,7 +123,7 @@ export function FixQueue({ audit, team, run, items, fixes, busy, refresh, inspec
           </> : <p>The saved comparison is not linked to audit #{run.id}. Its counts are not applied to these findings.</p>}
         </> : !search.error && <p>{search.path ? 'Reading Search Console...' : 'No Google comparison for this website. Traffic impact is unknown.'}</p>}
         {team.role === 'owner' && <a className="link" href={`#${team.id}/search/${run.siteId}`}>Compare search traffic <ArrowRight/></a>}
-      </div>}
+      </div>
       <div className="form-grid">
         <label className="field">Discipline<select value={category} onChange={e => setCategory(e.target.value)}>
           <option value="">All disciplines</option>{categories.map(c => <option key={c}>{c}</option>)}
@@ -145,7 +144,7 @@ export function FixQueue({ audit, team, run, items, fixes, busy, refresh, inspec
             <span className={`badge ${item.severity}`}><i/>{item.severity}</span>
             <span><strong>{item.title}</strong><small>{present ? `Affected URLs: ${item.count}` : 'Earlier audit only'} &middot; {item.owner}</small>
               {fix && <small>{recheckLabel(fix)}</small>}</span>
-            <span className={fix ? 'demo-tag' : 'counter'}>{fix?.stage ?? (fixes ? 'Untracked' : 'Preview')}</span><ChevronRight className="chevron" size={17}/>
+            <span className={fix ? 'status-tag' : 'counter'}>{fix?.stage ?? (fixes ? 'Untracked' : 'Preview')}</span><ChevronRight className="chevron" size={17}/>
           </summary>
           <div className="fix-body">
             <p className="muted">{item.code} &middot; Effort: {item.effort} &middot; {guide.confidence}</p>

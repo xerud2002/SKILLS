@@ -13,24 +13,24 @@ import { chromium } from 'playwright-core'
 import type { Page } from 'playwright-core'
 import { createApp } from '../src/api.ts'
 import { auditWebsite } from '../src/audit.ts'
-import { analyticsScope, atlasUrl, businessScope, exampleUrl, inspectionLimit, peerUrl, searchScope } from '../src/contracts.ts'
+import { analyticsScope, businessScope, inspectionLimit, searchScope } from '../src/contracts.ts'
 import type { IndexCapture, IndexReading, IndexSample } from '../src/contracts.ts'
-import { exampleEvidence } from '../src/example.ts'
 import type { ProfileReader } from '../src/googleSettings.ts'
 import { compareIndex, indexTimeline } from '../src/indexHistory.ts'
 import { trendCsv } from '../src/monitoring.ts'
 import { printable } from '../src/pdf.ts'
-import { aboutSource } from '../src/sampleSource.ts'
+import { aboutSource, atlasUrl, exampleEvidence, exampleGet, exampleUrl, fixtureAudit, peerUrl } from '../src/preflightFixtures.ts'
 import { Store } from '../src/store.ts'
+import { publicGet } from '../src/transport.ts'
 
 async function local(t: TestContext, env: NodeJS.ProcessEnv = {}, provider?: typeof fetch, profile?: ProfileReader,
-  store = new Store(':memory:'), seoProfile?: Parameters<typeof createApp>[5]) {
+  store = new Store(':memory:'), seoProfile?: Parameters<typeof createApp>[5], transport = exampleGet) {
   const server = createServer()
   await new Promise<void>(ready => server.listen(0, '127.0.0.1', ready))
   const address = server.address()
   assert.ok(address && typeof address !== 'string')
   const origin = `http://127.0.0.1:${address.port}`
-  const runtime = createApp(store, origin, env, provider, profile, seoProfile)
+  const runtime = createApp(store, origin, env, provider, profile, seoProfile, transport)
   server.on('request', runtime.app)
   t.after(async () => {
     runtime.stopInspections()
@@ -80,17 +80,53 @@ async function offlineOAuth(page: Page, origin: string, errors: string[], cookie
   })
 }
 
+const retired = ['https://example.test/', 'https://harbor.test/', 'https://atlas.test/'] as const
+
+test('retired demos cannot be requested, scheduled, counted, downloaded or mixed into workspace evidence', async t => {
+  const { request, signup, store } = await local(t)
+  const owner = await signup('workspace-owner')
+  const team = 'workspaces/1'
+  for (const path of ['example', 'example/peer', 'example/report.pdf', 'example/inventory.csv', 'example/evidence/search']) {
+    assert.equal((await request(path, '')).status, 404)
+    assert.equal((await request(path, owner)).status, 404)
+  }
+  const audit = { authorized: true, limitPages: 5, google: false }
+  for (const url of retired) {
+    assert.equal((await request(`${team}/sites`, owner, { url, authorized: true })).status, 400)
+    assert.equal((await request(`${team}/audits`, owner, { ...audit, url })).status, 400)
+  }
+  assert.equal((await request(`${team}/audits`, owner, { ...audit, url: exampleUrl, examples: true })).status, 400)
+  const saved = store.reserve(1, exampleUrl, 5, false)
+  store.complete(saved.id, await fixtureAudit())
+  store.schedule(1, 1, 'daily')
+  const evidence = store.save(1, 1, await exampleEvidence('search'), 'Local import')
+  store.db.prepare('UPDATE sites SET url=? WHERE id=1').run(retired[0])
+  store.fail(store.reserve(1, retired[1], 1, false).id, 'Practice alert')
+  const pending = store.reserve(1, retired[2], 5, false)
+  const real = store.addSite(1, 'https://site.example.org/')
+  const dashboard = await (await request(team, owner)).json()
+  assert.deepEqual(dashboard.sites.map((s: { id: number }) => s.id), [real])
+  assert.deepEqual([dashboard.runs, dashboard.evidence, dashboard.used], [[], [], 0])
+  assert.deepEqual(await (await request(`${team}/alerts`, owner)).json(), [])
+  for (const path of [`audits/${saved.id}`, `audits/${saved.id}/report.pdf`, `evidence/${evidence}`]) {
+    assert.equal((await request(`${team}/${path}`, owner)).status, 404)
+  }
+  assert.equal((await request(`${team}/audits/${pending.id}/control`, owner, { command: 'pause' })).status, 404)
+  assert.deepEqual(store.due(new Date(Date.now() + 2 * 86_400_000)), [])
+  assert.equal(store.db.prepare('SELECT count(*) AS n FROM sites').get()?.n, 4)
+})
+
 test('mutations need a local origin, explicit authorization and the correct role; reports stay in the team', async t => {
   const { request, signup, runtime } = await local(t)
   const owner = await signup('studio')
   const other = await signup('tester')
   const team = 'workspaces/1'
-  const audit = { url: exampleUrl, limitPages: 5, authorized: false, google: false }
+  const audit = { url: exampleUrl, limitPages: 5, authorized: true, google: false }
   const run = `${team}/audits`
   assert.equal((await request(team, '')).status, 401)
   assert.equal((await request(team, other)).status, 404)
   assert.equal((await request(run, owner, audit, 'https://other.test')).status, 403)
-  assert.equal((await request(run, owner, { ...audit, url: 'https://site.example.org' })).status, 403)
+  assert.equal((await request(run, owner, { ...audit, authorized: false })).status, 403)
   assert.equal((await request(run, owner, { ...audit, url: 'http://127.0.0.1', authorized: true })).status, 400)
   assert.equal((await request(run, owner, { ...audit, limitPages: 5001 })).status, 400)
   assert.equal((await request(run, owner, audit)).status, 202)
@@ -107,7 +143,9 @@ test('mutations need a local origin, explicit authorization and the correct role
   await runtime.idle()
   assert.equal((await request(`${run}/1/report.pdf?peer=2`, owner)).status, 404)
   assert.equal((await request(`${run}/2/suggestions`, owner, {})).status, 404)
-  assert.equal((await request('workspaces/2/sites/2/google', other, { checkOnly: true })).status, 400)
+  const google = await request('workspaces/2/sites/2/google', other, { checkOnly: true, property: peerUrl })
+  assert.equal(google.status, 409)
+  assert.match((await google.json()).error, /Google OAuth is not configured/)
   const csv = await (await request(`${run}/1/inventory.csv`, owner)).text()
   const upload = `${team}/sites/1/evidence`
   assert.equal((await request(upload, owner, { kind: 'inventory', inventory: csv })).status, 201)
@@ -139,10 +177,10 @@ test('tracked repairs are scoped to a site and baseline, and a partial retest ne
   const { request, signup, store } = await local(t)
   const owner = await signup('owner')
   const other = await signup('colleague')
-  const audit = await auditWebsite(exampleUrl, 5, false, () => {})
+  const audit = await fixtureAudit()
   const save = (report: typeof audit) => store.complete(store.reserve(1, report.url, report.limitPages, false).id, report)
   save(audit)
-  save(await auditWebsite(peerUrl, 1, false, () => {}))
+  save(await fixtureAudit(peerUrl, 1))
   const path = 'workspaces/1/sites/1/fixes'
   const task = { runId: 1, code: 'title', stage: 'Planned', revision: 0 }
   const read = async (runId: number) => {
@@ -175,7 +213,7 @@ test('tracked repairs are scoped to a site and baseline, and a partial retest ne
   assert.equal((await request(`${path}?runId=1`, other)).status, 200)
   assert.equal((await request(path, other, { ...stop, revision: restarted.revision })).status, 403)
   assert.deepEqual(await (await request('workspaces/1/sites/2/fixes?runId=2', owner)).json(), [])
-  save(await auditWebsite(exampleUrl, 1, false, () => {}))
+  save(await fixtureAudit(exampleUrl, 1))
   assert.equal((await request(path, owner, { ...task, revision: restarted.revision })).status, 409)
   assert.deepEqual((await read(3))[0].retest, { recurring: [], notSeen: [], unverified: [exampleUrl + 'about'], unlisted: 0 })
   save(audit)
@@ -227,7 +265,7 @@ test('connection checks never disclose settings, accept a target or send finding
   assert.deepEqual(Object.keys(receipt), ['checked'])
   assert.ok(Number.isFinite(Date.parse(receipt.checked)))
   const job = store.reserve(1, exampleUrl, 5, false)
-  store.complete(job.id, await auditWebsite(exampleUrl, 5, false, () => {}))
+  store.complete(job.id, await fixtureAudit())
   assert.equal((await request('workspaces/1/audits/1/suggestions', owner, { question: 'browser-only' })).status, 400)
   assert.equal((await request('workspaces/1/audits/1/suggestions', owner, { focus: { mode: 'unknown', code: 'title' } })).status, 400)
   for (const entry of [
@@ -279,7 +317,7 @@ test('saving a website makes no requests and only its owner can load, use and cl
   store.setMember(1, 'Studio', 'colleague', 'viewer')
   assert.equal((await request(site, other, add)).status, 403)
   store.setMember(1, 'Studio', 'colleague', 'editor')
-  for (const bad of [{ ...add, authorized: false }, { ...add, url: exampleUrl }, { ...add, url: 'localhost' }, { ...add, google: true }]) {
+  for (const bad of [{ ...add, authorized: false }, { ...add, url: retired[0] }, { ...add, url: 'localhost' }, { ...add, google: true }]) {
     assert.equal((await request(site, owner, bad)).status, 400)
   }
   assert.deepEqual(await (await request(site, other, add)).json(), { id: 1 })
@@ -306,7 +344,7 @@ test('saving a website makes no requests and only its owner can load, use and cl
   assert.equal((await request(`${team}/audits`, other, audit)).status, 403)
   assert.equal((await request(`${team}/audits`, owner, { ...audit, google: false })).status, 400)
   assert.equal((await request(`${team}/audits`, owner, { ...audit, measurements: { pageSpeed: true, crux: false } })).status, 400)
-  assert.equal((await request(`${team}/audits`, owner, { ...audit, url: exampleUrl })).status, 403)
+  assert.equal((await request(`${team}/audits`, owner, { ...audit, url: retired[0] })).status, 400)
   const link = new URL((await (await request(google, owner, operation)).json()).url)
   assert.equal(link.searchParams.get('client_id'), 'id-fixture')
   assert.doesNotMatch(link.href, /secret-fixture|field-fixture/)
@@ -347,7 +385,7 @@ test('a permitted audit sends only the selected speed request using its original
     }
     assert.equal(JSON.parse(String(options?.body)).url, url)
     return new Response(null, { status: 404 })
-  }, async () => ({ pageSpeedKey: original ? 'first-lab' : 'later-lab', cruxKey: 'field-only' }))
+  }, async () => ({ pageSpeedKey: original ? 'first-lab' : 'later-lab', cruxKey: 'field-only' }), undefined, undefined, publicGet)
   const owner = await signup('speed')
   const reload = async () => assert.equal((await request('workspaces/1/connections/windows', owner, {})).status, 200)
   const audit = async (pageSpeed: boolean, crux: boolean) => {
@@ -623,7 +661,7 @@ test('DataForSEO quotes isolate credentials and require one matching owner, proj
   store.settings(1, 'Studio', 'Studio', '')
   store.addSite(1, reportingSite)
   store.addSite(1, 'https://site.example.org/')
-  store.addSite(1, exampleUrl)
+  store.addSite(1, retired[0])
   store.addSite(2, reportingSite)
   const team = await (await request('workspaces/1', owner)).json()
   assert.equal(team.seoSetup.maxCostUsd, .018)
@@ -639,7 +677,7 @@ test('DataForSEO quotes isolate credentials and require one matching owner, proj
   assert.equal((await request(preview, '', keywords)).status, 401)
   assert.equal((await request(preview, other, keywords)).status, 404)
   assert.equal((await request(preview, owner, keywords, 'https://other.example.org')).status, 403)
-  assert.equal((await request('workspaces/1/sites/3/dataforseo/quote', owner, keywords)).status, 400)
+  assert.equal((await request('workspaces/1/sites/3/dataforseo/quote', owner, keywords)).status, 404)
   assert.equal((await request('workspaces/1/sites/1/evidence', owner, { kind: 'seo' })).status, 400)
   const unbound = 'workspaces/2/sites/4/dataforseo'
   assert.deepEqual(await (await request(`${unbound}/quote`, other, keywords)).json(),
@@ -797,13 +835,13 @@ test('traffic imports bind to an active real site and restrict creation to owner
   const owner = await signup('owner'), other = await signup('other')
   store.settings(1, 'Team', 'Studio', '')
   store.addSite(1, reportingSite)
-  store.addSite(1, exampleUrl)
+  store.addSite(1, retired[0])
   const body = { ...currentPeriod, source: 'crm', csv: 'metric,current,previous\nleads,10,4\ncalls,0,', timeZone: 'UTC' }
   const path = 'workspaces/1/sites/1'
   const save = `${path}/traffic`
   assert.equal((await request(save, other, body)).status, 404)
   assert.equal((await request(save, owner, body, 'https://other.example.org')).status, 403)
-  assert.equal((await request('workspaces/1/sites/2/traffic', owner, body)).status, 400)
+  assert.equal((await request('workspaces/1/sites/2/traffic', owner, body)).status, 404)
   assert.equal((await request(`${path}/evidence`, owner, { kind: 'traffic', ...body })).status, 400)
   for (const change of [
     { source: 'business' }, { source: 'ga4' }, { compare: false }, { timeZone: 'Unknown/Zone' }, { authorized: false },
@@ -1334,7 +1372,8 @@ test('loopback removes commercial caps, keeps role checks and controls queued jo
   assert.equal((await request(path, owner, { command: 'pause' })).status, 202)
   assert.equal(store.claim(job.id), null)
   assert.equal((await request(path, owner, { command: 'pause' })).status, 409)
-  assert.equal((await request(path, owner, { command: 'resume' })).status, 202)
+  assert.equal((await request(path, owner, { command: 'resume' })).status, 403)
+  assert.equal((await request(path, owner, { command: 'resume', authorized: true })).status, 202)
   await runtime.idle()
   assert.equal(store.report(1, job.id).limitPages, 5000)
   assert.equal(store.report(1, job.id).coverage?.queued, 0)
@@ -1363,10 +1402,10 @@ test('a queued pause and resume keeps the resumed scope when the worker is still
   const owner = await signup('queue-owner')
   const path = 'workspaces/1/audits'
   for (const url of [atlasUrl, exampleUrl]) {
-    assert.equal((await request(path, owner, { url, limitPages: 1000, authorized: false, google: false })).status, 202)
+    assert.equal((await request(path, owner, { url, limitPages: 1000, authorized: true, google: false })).status, 202)
   }
   for (const command of ['pause', 'resume']) {
-    assert.equal((await request(`${path}/2/control`, owner, { command })).status, 202)
+    assert.equal((await request(`${path}/2/control`, owner, { command, authorized: true })).status, 202)
   }
   assert.deepEqual(store.dashboard(1, 1).runs.map(run => run.state), ['queued', 'running'])
   assert.equal((await request(`${path}/1/control`, owner, { command: 'cancel' })).status, 202)
@@ -1443,7 +1482,7 @@ test('monitoring compares saved reports only, retains skipped checks and scopes 
   assert.equal((await request(`${path}/${failure.id}/review`, owner, {})).status, 404)
 })
 
-test('real-first onboarding, separate examples, owner authorization and evidence-linked fixes work in the browser', async t => {
+test('real-only onboarding, owner authorization and evidence-linked fixes work in the browser', async t => {
   const url = 'https://site.example.org/'
   const calls: string[] = []
   let reads = 0
@@ -1482,8 +1521,9 @@ test('real-first onboarding, separate examples, owner authorization and evidence
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), page.viewportSize()!.width)
       assert.doesNotMatch(await main.innerText(), /hidden-setting|hidden-lab|hidden-field|example\.test|Synthetic failure/)
     }
-    await page.goto(origin)
+    await page.goto(`${origin}/#0/report/1`)
     await page.getByRole('heading', { name: 'Start with your website' }).waitFor()
+    assert.doesNotMatch(await page.locator('body').innerText(), /demo|offline examples/i)
     await fits()
     await link('Connection guide').click()
     await page.getByText(origin + '/api/google/callback', { exact: true }).waitFor()
@@ -1529,7 +1569,7 @@ test('real-first onboarding, separate examples, owner authorization and evidence
       body: target.pathname === '/' ? '<title>Home</title><a href="/info">Info</a>' : '<link rel="canonical" href="/info"><h1>Info</h1>',
     }))
     store.complete(store.reserve(1, url, 2, false).id, audit)
-    store.fail(store.reserve(1, exampleUrl, 1, false).id, 'Synthetic failure')
+    store.fail(store.reserve(1, retired[0], 1, false).id, 'Synthetic failure')
     await page.setViewportSize({ width: 390, height: 844 })
     await page.reload()
     await link('Data sources').click()
@@ -1598,9 +1638,13 @@ test('real-first onboarding, separate examples, owner authorization and evidence
     await page.getByText('GA4 / site.example.org').waitFor()
     await page.locator('.crumb').getByRole('link').click()
     assert.equal(await website.inputValue(), '1')
-    await link('Offline examples').click()
-    await page.getByText('example.test', { exact: true }).waitFor()
-    assert.doesNotMatch(await main.innerText(), /site\.example\.org/)
+    await page.goto(`${origin}/?examples=1#1/sites`)
+    await page.getByText('site.example.org', { exact: true }).waitFor()
+    assert.doesNotMatch(await page.locator('body').innerText(), /demo|offline examples|example\.test|Synthetic failure/i)
+    await button('New audit').click()
+    assert.equal(await page.getByLabel('Website URL', { exact: true }).inputValue(), '')
+    assert.equal(await page.getByLabel(/I have permission/).isChecked(), false)
+    assert.doesNotMatch(await page.getByRole('dialog').innerText(), /practice|offline examples|atlas|harbor/i)
     assert.equal(calls.filter(path => path === '/token').length, 4)
     assert.deepEqual(errors, [])
   } finally { await browser.close() }
@@ -2088,7 +2132,21 @@ test('paging a large index selection does not submit it and stopping preserves o
   }
 })
 
-test('mobile browser can filter, open a finding, create a local account, rerun, compare, download and import', async t => {
+async function createAndStart(page: Page, name: string, url: string) {
+  await page.getByRole('button', { name: 'Create account' }).click()
+  await page.getByLabel('Username').fill(name)
+  await page.getByLabel('Password').fill(randomUUID())
+  await page.getByRole('dialog').getByRole('button', { name: 'Create account' }).click()
+  await page.getByRole('button', { name: 'New audit' }).click()
+  await page.getByLabel('Website URL', { exact: true }).fill(url)
+}
+
+async function startAudit(page: Page) {
+  await page.getByLabel(/I have permission to check/).check()
+  await page.getByRole('button', { name: 'Start audit', exact: true }).click()
+}
+
+test('mobile browser can create a local account, filter, open a finding, rerun, compare, download and import', async t => {
   const { origin } = await local(t)
   const browser = await chromium.launch({ channel: process.env.SITEFOLD_BROWSER === 'msedge' ? 'msedge' : 'chrome', chromiumSandbox: true })
   try {
@@ -2099,22 +2157,16 @@ test('mobile browser can filter, open a finding, create a local account, rerun, 
     await page.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
     const button = (name: string) => page.getByRole('button', { name, exact: true })
     await page.goto(origin)
-    await page.getByRole('link', { name: 'Explore offline demo' }).click()
+    await createAndStart(page, 'sample-owner', exampleUrl)
+    await startAudit(page)
     await page.getByRole('heading', { name: 'Findings by priority' }).waitFor()
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
     await page.getByLabel('Filter by priority').selectOption('High')
     assert.equal(await page.locator('.issue-header').count(), 2)
     await page.locator('.issue-header').first().click()
     assert.match(await page.locator('.issue-details').innerText(), /How to fix/)
-    await button('New audit').click()
-    await page.getByLabel('Username').fill('sample-owner')
-    await page.getByLabel('Password').fill(randomUUID())
-    await page.getByRole('dialog').getByRole('button', { name: 'Create account' }).click()
-    await page.getByText('Practice with offline examples').click()
-    await button('Use the offline example instead').click()
-    await button('Start audit').click()
     await button('Run again').click()
-    await button('Start audit').click()
+    await startAudit(page)
     await page.waitForURL('**/report/2')
     await button('Compare').click()
     await page.getByText(/Comparing 4 shared HTML/).waitFor()
@@ -2127,7 +2179,9 @@ test('mobile browser can filter, open a finding, create a local account, rerun, 
     await page.setViewportSize({ width: 1280, height: 820 })
     await page.getByRole('link', { name: 'Search Console' }).click()
     for (const [label, filename] of [['Prior CSV', 'prior.csv'], ['Current CSV', 'current.csv'], ['Window receipts JSON', 'windows.json']] as const) {
-      await page.getByLabel(label).setInputFiles(resolve(import.meta.dirname, '..', '..', 'tests', 'fixtures', 'gsc', filename))
+      const data = await readFile(resolve(import.meta.dirname, '..', '..', 'tests', 'fixtures', 'gsc', filename), 'utf8')
+      await page.getByLabel(label).setInputFiles({ name: filename, mimeType: filename.endsWith('.json') ? 'application/json' : 'text/csv',
+        buffer: Buffer.from(data.replaceAll('example.test', 'example.org')) })
     }
     await button('Analyze & save').click()
     await page.getByRole('heading', { name: 'Observed traffic' }).waitFor()
@@ -2152,20 +2206,18 @@ test('the browser can pause, resume and cancel a Full crawl and inspect the comp
       return route.abort()
     })
     const button = (name: string) => page.getByRole('button', { name, exact: true })
-    await page.goto(`${origin}/#0/report/1`)
-    await button('New audit').click()
-    await page.getByLabel('Username').fill('atlas-owner')
-    await page.getByLabel('Password').fill(randomUUID())
-    await page.getByRole('dialog').getByRole('button', { name: 'Create account' }).click()
-    await page.getByText('Practice with offline examples').click()
-    await button('Try Atlas (1,201 offline URLs)').click()
+    await page.goto(origin)
+    await createAndStart(page, 'atlas-owner', atlasUrl)
+    await page.getByLabel('Page limit').selectOption('5000')
     assert.equal(await page.getByLabel('Page limit').inputValue(), '5000')
     assert.equal(await page.getByLabel(/Follow sitemap indexes/).isChecked(), true)
-    await button('Start audit').click()
+    await startAudit(page)
     await button('Pause audit').click()
     await button('Resume audit').waitFor()
     const checkpoint = store.dashboard(1, 1).runs[0]!.crawl!.counts
     assert.ok(checkpoint.checked > 0 && checkpoint.queued > 0)
+    assert.ok(await button('Resume audit').isDisabled())
+    await page.getByLabel(/I still have permission/).check()
     await button('Resume audit').click()
     await page.getByText(/1201 of 1201 discovered URLs recorded/).waitFor({ timeout: 60_000 })
     const audit = store.report(1, 1)
@@ -2181,7 +2233,7 @@ test('the browser can pause, resume and cancel a Full crawl and inspect the comp
     assert.equal(await page.locator('.page-details').count(), 1)
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
     await button('Run again').click()
-    await button('Start audit').click()
+    await startAudit(page)
     await button('Cancel audit').click()
     await button('Confirm cancellation').click()
     await page.getByText(/Cancelled. No report generated/).waitFor()
@@ -2202,9 +2254,12 @@ test('specialists, question follow-ups, local patch review and monitoring export
   await store.authenticate(true, 'specialist', password)
   for (const limit of [1, 5]) {
     const job = store.reserve(1, exampleUrl, limit, false)
-    store.complete(job.id, await auditWebsite(exampleUrl, limit, false, () => {}))
+    store.complete(job.id, await fixtureAudit(exampleUrl, limit))
   }
   store.fail(store.reserve(1, exampleUrl, 5, false).id, 'Synthetic check stopped')
+  store.complete(store.reserve(1, peerUrl, 5, false).id, await fixtureAudit(peerUrl))
+  const searchId = store.save(1, 1, await exampleEvidence('search'), 'Local import')
+  store.save(1, 1, await exampleEvidence('citations'), 'Local import')
   const browser = await chromium.launch({ channel: process.env.SITEFOLD_BROWSER === 'msedge' ? 'msedge' : 'chrome', chromiumSandbox: true })
   try {
     const page = await browser.newPage({ viewport: { width: 320, height: 820 } })
@@ -2225,8 +2280,15 @@ test('specialists, question follow-ups, local patch review and monitoring export
       return readFile(await (await event).path(), 'utf8')
     }
     const fits = async () => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), page.viewportSize()!.width)
-    await page.goto(`${origin}/#0/review/1/experts`)
-    await page.getByText(/Compare with harbor.test/).waitFor()
+    await page.goto(origin)
+    await button('Sign in').click()
+    await page.getByLabel('Username').fill('specialist')
+    await page.getByLabel('Password').fill(password)
+    await page.getByRole('dialog').getByRole('button', { name: 'Sign in' }).click()
+    await button('New audit').waitFor()
+    await page.goto(`${origin}/#1/review/1/experts`)
+    await page.getByLabel('Other website and audit').selectOption('4')
+    await page.getByText(/Compare with harbor\.example\.org/).waitFor()
     await page.getByLabel('Target topics (one per line)').fill('Guides\nHarbor walks')
     await page.getByText('Overlap candidate').waitFor()
     await page.getByText(/Other site: 1/).waitFor()
@@ -2242,7 +2304,7 @@ test('specialists, question follow-ups, local patch review and monitoring export
     await page.getByText(/3 cited of 4 assessed/).waitFor()
     let release!: () => void
     const delay = new Promise<void>(resolve => { release = resolve })
-    await page.route(`${origin}/api/example/evidence/search`, async route => {
+    await page.route(`${origin}/api/workspaces/1/evidence/${searchId}`, async route => {
       await delay
       await route.continue()
     }, { times: 1 })
@@ -2258,17 +2320,10 @@ test('specialists, question follow-ups, local patch review and monitoring export
     await button('Generate the code for this fix').click()
     await page.locator('article .code-preview').waitFor()
     await page.locator('article').first().getByRole('button', { name: 'Source review' }).click()
-    await page.getByLabel('Proposed title').waitFor()
+    await page.getByText(/No source selected/).waitFor()
+    assert.equal(await page.getByLabel('Proposed title').count(), 0)
     assert.equal(await page.locator('input[type=file]').count(), 0)
     await fits()
-    await button('Sign in').click()
-    await page.getByLabel('Username').fill('specialist')
-    await page.getByLabel('Password').fill(password)
-    await page.getByRole('dialog').getByRole('button', { name: 'Sign in' }).click()
-    await button('Open navigation').click()
-    await page.getByRole('link', { name: 'Offline examples' }).click()
-    await page.getByRole('main').getByRole('link', { name: 'Site review' }).click()
-    await button('Source review').click()
     await page.getByLabel(/I am authorized to review/).check()
     // Chrome on Linux does not dispatch input for an automated folder upload at a 320 px viewport.
     await page.setViewportSize({ width: 400, height: 820 })
@@ -2295,7 +2350,7 @@ test('specialists, question follow-ups, local patch review and monitoring export
     const proof = await download('Download check report')
     assert.match(proof, /Missing or empty page title: 1 -> 0/)
     assert.match(proof, /Restricted zoom: 1 -> 1/)
-    assert.doesNotMatch(proof, /browser-only|index\.html|<title>|example\.test/)
+    assert.doesNotMatch(proof, /browser-only|index\.html|<title>|example\.org/)
     await page.getByLabel('Proposed title').fill('Changed after approval')
     assert.equal(await button('Download patch').count(), 0)
     assert.equal(await button('Download corrected HTML').count(), 0)
@@ -2328,6 +2383,7 @@ test('specialists, question follow-ups, local patch review and monitoring export
     await page.setViewportSize({ width: 1280, height: 820 })
     await page.getByRole('link', { name: /Monitoring/ }).click()
     await page.getByText(/Audit failed: Synthetic check stopped/).waitFor()
+    await button('Website trends').first().click()
     await button('Mark reviewed').click()
     await button('Open (0)').waitFor()
     await button('Reviewed').click()
@@ -2345,11 +2401,11 @@ test('specialists, question follow-ups, local patch review and monitoring export
 })
 
 test('client reports escape page and branding text and include approved comparison and plan evidence', async () => {
-  const audit = await auditWebsite(exampleUrl, 5, false, () => {})
-  const peer = await auditWebsite(peerUrl, 5, false, () => {})
+  const audit = await fixtureAudit()
+  const peer = await fixtureAudit(peerUrl)
   audit.pages[0]!.findings[0]!.evidence = '<img src="https://outside.test/">'
   const standard = printable(audit, '<Sample & Co>')
-  assert.doesNotMatch(standard, /harbor\.test|<img|<Sample/)
+  assert.doesNotMatch(standard, /harbor\.example\.org|<img|<Sample/)
   assert.match(standard, /&lt;Sample &amp; Co&gt;/)
   assert.match(standard, /&lt;img src=&quot;/)
   const compared = printable(audit, '', peer)
@@ -2372,9 +2428,11 @@ test('site review connects each website to its own evidence, local drafts, tasks
   await store.authenticate(true, 'review-team', password)
   for (const url of [exampleUrl, peerUrl]) {
     const job = store.reserve(1, url, 5, false)
-    store.complete(job.id, await auditWebsite(url, 5, false, () => {}))
+    store.complete(job.id, await fixtureAudit(url))
   }
   store.save(1, 1, await exampleEvidence('search'), 'Local import')
+  store.save(1, 1, await exampleEvidence('inventory'), 'Local import')
+  store.save(1, 1, await exampleEvidence('citations'), 'Local import')
   const browser = await chromium.launch({ channel: process.env.SITEFOLD_BROWSER === 'msedge' ? 'msedge' : 'chrome', chromiumSandbox: true })
   try {
     const page = await browser.newPage({ viewport: { width: 320, height: 800 } })
@@ -2389,14 +2447,19 @@ test('site review connects each website to its own evidence, local drafts, tasks
     const button = (name: string) => page.getByRole('button', { name, exact: true })
     const fits = async () => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), page.viewportSize()!.width)
     const main = page.getByRole('main')
-    await page.goto(`${origin}/#0/review/1`)
+    await page.goto(origin)
+    await button('Sign in').click()
+    await page.getByLabel('Username').fill('review-team')
+    await page.getByLabel('Password').fill(password)
+    await page.getByRole('dialog').getByRole('button', { name: 'Sign in' }).click()
+    await page.locator('.site-card').filter({ hasText: 'example.org' }).filter({ hasNotText: 'harbor' }).getByRole('link', { name: 'Site review' }).click()
     await page.getByText('100 to 70 observed clicks').waitFor()
     await page.getByText(/3 matched \/ 2 mismatched/).waitFor()
     await page.getByText(/3\/4 cited, 1 excluded/).waitFor()
     await fits()
     await button('Review fix').click()
     await page.getByText('Proposed change:', { exact: true }).first().waitFor()
-    assert.equal(await button('Track fix').count(), 0)
+    await button('Track fix').first().waitFor()
     const download = page.waitForEvent('download')
     await button('Download repair brief').click()
     assert.match(await readFile(await (await download).path(), 'utf8'), /Rollback:/)
@@ -2421,13 +2484,8 @@ test('site review connects each website to its own evidence, local drafts, tasks
     await fits()
     await page.locator('.map-link').filter({ hasText: '/map' }).click()
     assert.equal(await page.getByLabel('Page in this audit').inputValue(), exampleUrl + 'map')
-    await button('Sign in').click()
-    await page.getByLabel('Username').fill('review-team')
-    await page.getByLabel('Password').fill(password)
-    await page.getByRole('dialog').getByRole('button', { name: 'Sign in' }).click()
     await page.setViewportSize({ width: 1280, height: 820 })
-    await page.getByRole('link', { name: 'Offline examples' }).click()
-    await page.locator('.site-card').filter({ hasText: 'example.test' }).getByRole('link', { name: 'Site review' }).click()
+    await page.goto(`${origin}/#1/review/1`)
     await page.getByText('100 to 70 observed clicks').waitFor()
     await main.getByRole('link', { name: 'Add Search Console evidence' }).click()
     assert.equal(await page.getByRole('combobox', { name: 'Website', exact: true }).inputValue(), '1')
@@ -2448,7 +2506,7 @@ test('site review connects each website to its own evidence, local drafts, tasks
     assert.equal(await page.locator('.fix').count(), 1)
     await button('Run again').click()
     await page.getByLabel('Page limit').selectOption('1')
-    await button('Start audit').click()
+    await startAudit(page)
     await page.waitForURL('**/report/3')
     await main.getByRole('link', { name: 'Site review' }).click()
     await page.getByText(/Shared HTML pages checked: 1/).waitFor()
@@ -2495,12 +2553,8 @@ test('dashboard runs a private replay, adds a reviewed AI draft, compares saved 
       assert.equal(await page.locator('.tabs, .comparison-table').evaluateAll(nodes =>
         nodes.every(el => el.scrollWidth <= el.clientWidth + 1)), true)
     }
-    await page.goto(`${origin}/#0/report/1`)
-    await button('Compare').click()
-    await page.getByText('harbor.test', { exact: true }).waitFor()
-    await fits()
-    await button('Open navigation').click()
-    await page.getByRole('link', { name: 'Connections', exact: true }).click()
+    await page.goto(origin)
+    await page.getByRole('link', { name: 'Connection guide' }).click()
     await page.getByText(origin + '/api/google/callback', { exact: true }).waitFor()
     assert.equal(await page.locator('main input').count(), 0)
     assert.equal(await button('Check local model').count(), 0)
@@ -2518,15 +2572,10 @@ test('dashboard runs a private replay, adds a reviewed AI draft, compares saved 
     assert.equal(checks, 0)
     await fits()
     await page.goBack()
-    await button('New audit').click()
-    await page.getByLabel('Username').fill('replay-owner')
-    await page.getByLabel('Password').fill(randomUUID())
-    await page.getByRole('dialog').getByRole('button', { name: 'Create account' }).click()
-    await page.getByText('Practice with offline examples').click()
-    await button('Use the offline example instead').click()
+    await createAndStart(page, 'replay-owner', exampleUrl)
     await page.getByLabel(/Run offline Lighthouse/).check()
     await page.getByLabel(/Follow sitemap indexes/).check()
-    await button('Start audit').click()
+    await startAudit(page)
     await button('View Lighthouse and rendered HTML').waitFor({ timeout: 65_000 })
     await button('View Lighthouse and rendered HTML').click()
     await page.getByRole('heading', { name: 'Offline Lighthouse' }).waitFor()
@@ -2567,14 +2616,14 @@ test('dashboard runs a private replay, adds a reviewed AI draft, compares saved 
     await page.getByText('Workspace settings saved.').waitFor()
     await page.getByRole('link', { name: 'Websites', exact: true }).click()
     await button('New audit').click()
-    await button('Use Harbor example').click()
+    await page.getByLabel('Website URL', { exact: true }).fill(peerUrl)
     await page.getByLabel('Page limit').selectOption('100')
     assert.equal(await page.getByLabel(/Run offline Lighthouse/).isChecked(), false)
-    await button('Start audit').click()
+    await startAudit(page)
     await page.waitForURL('**/report/2')
     await button('Compare').click()
     await page.getByLabel('Other website and audit').selectOption('1')
-    await page.getByText('example.test', { exact: true }).waitFor()
+    await page.getByText('example.org', { exact: true }).waitFor()
     assert.equal(store.report(1, 2).limitPages, 100)
     assert.equal(store.report(1, 2).browser, undefined)
     assert.match(await page.locator('.comparison-table').innerText(), /1\/4 \(25%\)/)
