@@ -1,0 +1,35 @@
+{
+  "ai-citation-evidence": {
+    "category": "search-evidence",
+    "version": "0.2.0",
+    "risk": "read-only",
+    "status": "pilot",
+    "owner": "Library maintainer",
+    "targets": ["copilot", "codex", "claude"],
+    "requires": ["csv"],
+    "related": ["gsc-export-comparison", "seo-index-intent"],
+    "reference_review": "2026-12-30"
+  },
+  "gsc-export-comparison": {
+    "category": "search-analytics",
+    "version": "0.2.0",
+    "risk": "read-only",
+    "status": "pilot",
+    "owner": "Library maintainer",
+    "targets": ["copilot", "codex", "claude"],
+    "requires": ["csv"],
+    "related": ["seo-index-intent", "ai-citation-evidence"],
+    "reference_review": "2026-12-30"
+  },
+  "seo-index-intent": {
+    "category": "technical-seo",
+    "version": "0.2.0",
+    "risk": "read-only",
+    "status": "pilot",
+    "owner": "Library maintainer",
+    "targets": ["copilot", "codex", "claude"],
+    "requires": ["csv"],
+    "related": ["gsc-export-comparison"],
+    "reference_review": "2026-12-30"
+  }
+}

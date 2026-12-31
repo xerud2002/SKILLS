@@ -1,0 +1,24 @@
+{
+  "prior": {
+    "property": "sc-domain:example.test",
+    "type": "web",
+    "scope": "overall",
+    "filters": {},
+    "aggregation": "byPage",
+    "timezone": "PT",
+    "state": "final",
+    "start": "2026-09-07",
+    "end": "2026-09-13"
+  },
+  "current": {
+    "property": "sc-domain:example.test",
+    "type": "web",
+    "scope": "overall",
+    "filters": {},
+    "aggregation": "byPage",
+    "timezone": "PT",
+    "state": "final",
+    "start": "2026-09-14",
+    "end": "2026-09-20"
+  }
+}

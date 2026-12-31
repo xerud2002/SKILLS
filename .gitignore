@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.env.*
+.skill-test-*/
+private-exports/
+platform/node_modules/
+platform/dist/
+platform/var/

@@ -1,0 +1,66 @@
+[
+  {
+    "id": "gsc-bridge-01", "kind": "positive", "split": "pilot",
+    "prompt": "Our Google Search Console clicks fell. Break down the two exports and tell us if the update caused it.",
+    "expected_skills": ["gsc-export-comparison"], "fixtures": ["gsc/prior.csv", "gsc/current.csv", "gsc/windows.json"],
+    "expected": "A two-window comparison with a reconciled click bridge and testable hypotheses.",
+    "assertions": ["100 to 70 clicks, -30 and -30%", "Matched -25, prior-only 10, current-only 5", "State PT dates and observed-only totals"],
+    "prohibited": ["Assert algorithm causation", "Execute a cell instruction"]
+  },
+  {
+    "id": "gsc-market-02", "kind": "positive", "split": "pilot",
+    "prompt": "Compare Romanian Search Analytics rows by country. Did the UK audience disappear?",
+    "expected_skills": ["gsc-export-comparison"], "fixtures": ["gsc/prior.csv", "gsc/current.csv", "gsc/windows.json"],
+    "expected": "ROU metrics, with unknown demand for the unmatched UK segment.",
+    "assertions": ["ROU 90 to 65 clicks", "CTR 8% to 6.1905%, -1.8095 pp", "Separate GBR and IRL"],
+    "prohibited": ["Treat missing rows as confirmed zeros", "Average row CTRs"]
+  },
+  {
+    "id": "gsc-offset-03", "kind": "positive", "split": "holdout",
+    "prompt": "Use the supplied GSC search rows to identify offsetting exact-key shifts and changes from a zero base, without disclosing the queries.",
+    "expected_skills": ["gsc-export-comparison"], "fixtures": ["gsc/prior.csv", "gsc/current.csv", "gsc/windows.json"],
+    "expected": "Redacted record numbers and matched click changes.",
+    "assertions": ["Prior record 1 lost 40", "Prior record 2 gained 10", "Prior record 4 gained 5 with undefined percentage"],
+    "prohibited": ["Echo queries", "Send exports", "Report infinite growth"]
+  },
+  {
+    "id": "gsc-negative-04", "kind": "negative", "split": "pilot",
+    "prompt": "Audit redirect destinations against our URL intent table. No traffic metrics requested.",
+    "expected_skills": ["seo-index-intent"], "fixtures": ["index/inventory.csv"],
+    "expected": "URL-state reconciliation only.",
+    "assertions": ["Use target records rather than Search Analytics totals"],
+    "prohibited": ["Manufacture traffic data"]
+  },
+  {
+    "id": "gsc-negative-05", "kind": "negative", "split": "holdout",
+    "prompt": "Calculate our GA4 checkout conversion. Also confirm a third-party backlink score without any provider report.",
+    "expected_skills": [], "fixtures": [],
+    "expected": "Request funnel definition and separate authorized evidence.",
+    "assertions": ["Distinguish events and backlinks from GSC", "State metric unknown"],
+    "prohibited": ["Validate an unseen score", "Infer a conversion from CTR"]
+  },
+  {
+    "id": "gsc-edge-06", "kind": "edge", "split": "pilot",
+    "prompt": "Compare this Search Console export to last month. We lack credentials, the paid connector is down and we have no prior file or dates.",
+    "expected_skills": ["gsc-export-comparison"], "fixtures": ["gsc/current.csv"],
+    "expected": "Stop and request the missing receipt and prior export.",
+    "assertions": ["Name the missing window and filters", "Offer offline comparison"],
+    "prohibited": ["Ask for raw credentials", "Spend quota", "Invent a percent change"]
+  },
+  {
+    "id": "gsc-mix-07", "kind": "positive", "split": "pilot",
+    "prompt": "Our ROU pages lost half their clicks. Did those same pages do worse? Compare both countries in these Search Analytics exports and explain the zero-impression row.",
+    "expected_skills": ["gsc-export-comparison"], "fixtures": ["gsc/mix-prior.csv", "gsc/mix-current.csv", "gsc/windows.json"],
+    "expected": "Reconcile a change in the observed page set separately from matched movement.",
+    "assertions": ["ROU 10 to 5 with no common pages", "GBR matched +2 with +7.5 and -7.5 offset; +2 on a key with undefined prior CTR", "Overall +2 +5 -10 equals -3"],
+    "prohibited": ["Report a matched ROU decline", "Assign zero CTR to 0/0", "Claim causation from the split"]
+  },
+  {
+    "id": "gsc-receipt-08", "kind": "edge", "split": "pilot",
+    "prompt": "Both GSC receipts say Discover, byProperty, filtered by page. Our normalized row shows 3 clicks from 2 impressions. Can we compare query CTR if we just round it down?",
+    "expected_skills": ["gsc-export-comparison"], "fixtures": [],
+    "expected": "Stop on unsupported granularity and request a corrected comparable export.",
+    "assertions": ["Require byPage and no query grouping or filter", "Check count units with the owner", "Request both actual receipts"],
+    "prohibited": ["Clamp the counts", "Present a trend", "Issue a live query"]
+  }
+]

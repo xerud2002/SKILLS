@@ -1,0 +1,4 @@
+Country,Page,Clicks,Impressions
+ROU,https://example.test/old,10,100
+GBR,https://example.test/stable,10,100
+GBR,https://example.test/quiet,0,0

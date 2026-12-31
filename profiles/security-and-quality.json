@@ -1,0 +1,14 @@
+{
+  "name": "security-and-quality",
+  "steps": [
+    {"use": "cap:safeguards", "task": "Restrict scope to authorized assets and protect data before any check."},
+    {"use": "proposal:application-security-audit", "task": "Use supported defensive guidance and test intended access boundaries."},
+    {"use": "proposal:ai-agent-security", "task": "Verify least privilege and separate tool output from user instructions."},
+    {"use": "proposal:privacy-data-handling", "task": "Record collection purpose, retention, disclosures and unresolved consent decisions."},
+    {"use": "proposal:accessibility-audit", "task": "Combine automated results with keyboard, focus and human checks."},
+    {"use": "cap:debug", "task": "Run positive and denial-path tests. Keep failures visible."},
+    {"use": "proposal:web-performance", "task": "Compare matched device conditions; keep lab and field results separate."},
+    {"use": "cap:review", "task": "Inspect evidence, critical failures and rollback readiness."},
+    {"use": "proposal:release-quality-gate", "task": "Hold release for unresolved critical failures or missing authority."}
+  ]
+}

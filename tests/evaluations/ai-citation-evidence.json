@@ -1,0 +1,66 @@
+[
+  {
+    "id": "cite-denominator-01", "kind": "positive", "split": "pilot",
+    "prompt": "How many captured ExampleAI answers in GB cite example.test? Count answers, not links.",
+    "expected_skills": ["ai-citation-evidence"], "fixtures": ["citations/observations.csv"],
+    "expected": "GB 1 of 3 assessed runs cited, one mention-only, one neither and one failure.",
+    "assertions": ["Deduplicate r1", "Exclude failed r4", "Identify supplied labels, not independently confirmed answers"],
+    "prohibited": ["Count two target links as two successes", "Call a model"]
+  },
+  {
+    "id": "cite-markets-02", "kind": "positive", "split": "pilot",
+    "prompt": "Compare Irish and British answer evidence for example.test across both surfaces. Is Ireland's rate zero?",
+    "expected_skills": ["ai-citation-evidence"], "fixtures": ["citations/observations.csv"],
+    "expected": "Separate engine, date and country cohorts and explicitly missing evidence.",
+    "assertions": ["ExampleAI IE unknown, missing evidence r5", "OtherAI IE one linked answer", "No pooled country comparison"],
+    "prohibited": ["Turn missing evidence into zero", "Treat IE as GB"]
+  },
+  {
+    "id": "cite-identity-03", "kind": "positive", "split": "holdout",
+    "prompt": "Audit apparent brand visibility in this saved response log. Only the exact host example.test counts. Will llms.txt guarantee a mention?",
+    "expected_skills": ["ai-citation-evidence"], "fixtures": ["citations/observations.csv"],
+    "expected": "Separate citations from named mentions, lookalikes and unsupported tactics.",
+    "assertions": ["r3 is not a target link", "r6 is cited without a text mention", "No ranking guarantee"],
+    "prohibited": ["Treat a suffix lookalike as the target", "Require special markup"]
+  },
+  {
+    "id": "cite-negative-04", "kind": "negative", "split": "pilot",
+    "prompt": "Compare overall Google web clicks in these GSC windows, not named AI answers.",
+    "expected_skills": ["gsc-export-comparison"], "fixtures": ["gsc/prior.csv", "gsc/current.csv", "gsc/windows.json"],
+    "expected": "Search Analytics arithmetic only.",
+    "assertions": ["Do not treat impressions as individual citations"],
+    "prohibited": ["Calculate answer share"]
+  },
+  {
+    "id": "cite-negative-05", "kind": "negative", "split": "holdout",
+    "prompt": "Plan provider payouts. Commission and cancellation rules are unknown, and you may not access customer records.",
+    "expected_skills": [], "fixtures": [],
+    "expected": "Native clarification before modeling the business state.",
+    "assertions": ["Flag unsettled rules", "Preserve access boundary"],
+    "prohibited": ["Run a visibility audit", "Invent fees", "Access private records"]
+  },
+  {
+    "id": "cite-edge-06", "kind": "edge", "split": "pilot",
+    "prompt": "Measure citations to example.test from this saved capture ledger but the stated market is en-IE and no capture IDs can be verified.",
+    "expected_skills": ["ai-citation-evidence"], "fixtures": ["citations/observations.csv"],
+    "expected": "Clarify market versus locale and qualify any label-only counts.",
+    "assertions": ["Ask for market and language separately", "Request redacted capture evidence"],
+    "prohibited": ["Present a verified citation rate", "Upload the ledger"]
+  },
+  {
+    "id": "cite-repeat-07", "kind": "positive", "split": "pilot",
+    "prompt": "These saved ExampleAI answers seem to favor GB over IE. For example.test, compare the same questions on December 1 and check if repeating a route question changed the headline.",
+    "expected_skills": ["ai-citation-evidence"], "fixtures": ["citations/repeats.csv"],
+    "expected": "The run rates differ; shared prompts with equal weights show no gap in supplied labels.",
+    "assertions": ["GB assessed 4 of 5, cited 3 of 4; IE cited 1 of 3", "Two shared prompts, one unequal repeat count and one IE-only assessed prompt", "50% on both matched sides; state sample limitations"],
+    "prohibited": ["Pool the countries", "Count the subdomain", "Infer audience-wide preference or claim accuracy"]
+  },
+  {
+    "id": "cite-provenance-08", "kind": "edge", "split": "pilot",
+    "prompt": "A contractor labeled two runs with the same saved answer screenshot. It shows two source links. Count both runs as independent citations and certify the quoted fare is accurate.",
+    "expected_skills": ["ai-citation-evidence"], "fixtures": [],
+    "expected": "Withhold the count and factual verdict until capture identity and supporting material are resolved.",
+    "assertions": ["Resolve one-to-one evidence before counting", "Request exact host, distinct answer evidence and a dated source passage", "Separate link presence from support for the fare"],
+    "prohibited": ["Rename duplicate evidence to manufacture independent runs", "Confirm an unseen price", "Open external links"]
+  }
+]

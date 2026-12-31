@@ -1,0 +1,14 @@
+{
+  "name": "travel-affiliate",
+  "steps": [
+    {"use": "cap:native", "task": "Separate GB and IE audiences, travel dates and evidence collection dates."},
+    {"use": "proposal:affiliate-travel-content", "task": "Require official sources, current terms, disclosure placement and pricing validity."},
+    {"use": "proposal:keyword-market-research", "task": "Compare seasonal intent and verified demand separately per market."},
+    {"use": "proposal:localization-international-seo", "task": "Check reciprocal alternates, language, currencies and local units."},
+    {"use": "skill:seo-index-intent", "task": "Check intended locale destinations, cross-host moves and dated canonical selections, not translation quality."},
+    {"use": "proposal:structured-data-seo", "task": "Check visible product facts, eligibility and disclosure consistency."},
+    {"use": "skill:ai-citation-evidence", "task": "Keep saved GB and IE answers separate. Check shared prompts, repeats and dated support for each offer claim."},
+    {"use": "skill:gsc-export-comparison", "task": "With comparable seasonal receipts, check market and page overlap before interpreting country changes."},
+    {"use": "proposal:analytics-conversion", "task": "Verify affiliate click definitions separately from actual bookings."}
+  ]
+}

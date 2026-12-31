@@ -1,0 +1,16 @@
+{
+  "name": "seo-and-growth",
+  "steps": [
+    {"use": "cap:csv", "task": "Fix scope, source dates, market, budget and comparison windows."},
+    {"use": "skill:gsc-export-comparison", "task": "Check receipts and coverage, then separate matched movement, offsets and changed key sets within each segment."},
+    {"use": "skill:seo-index-intent", "task": "With a dated crawl and owner intent, check move destinations and shared blockers against unaffected controls."},
+    {"use": "proposal:on-page-seo", "task": "Compare page purpose, content uniqueness and navigation on a named sample."},
+    {"use": "proposal:structured-data-seo", "task": "Compare markup to visible verified facts and eligibility."},
+    {"use": "skill:ai-citation-evidence", "task": "Only with saved captures, reconcile unique answers, exclusions and repeat bias. Compare shared prompts only for aligned cohorts."},
+    {"use": "proposal:ahrefs-analysis", "task": "Stop before costs; use approved exports if supplied."},
+    {"use": "proposal:keyword-market-research", "task": "Group verified demand by intent, market and season."},
+    {"use": "proposal:competitor-analysis", "task": "Compare real search rivals, not assumed business competitors."},
+    {"use": "proposal:content-strategy-writing", "task": "Prioritize original contributions, source checks and internal links."},
+    {"use": "proposal:conversion-rate-optimization", "task": "Specify baseline, guardrails and a decision rule; do not launch."}
+  ]
+}

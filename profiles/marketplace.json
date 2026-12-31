@@ -1,0 +1,14 @@
+{
+  "name": "marketplace",
+  "steps": [
+    {"use": "cap:plan", "task": "Get explicit owner decisions on actors, states, retries, fees and disputes."},
+    {"use": "proposal:marketplace-architecture", "task": "Map allowed and denied transitions and audit events; stop on ambiguous money rules."},
+    {"use": "proposal:database-optimization", "task": "Review uniqueness, transaction isolation and retry safety with the real database."},
+    {"use": "proposal:api-design-integration", "task": "Record permission and idempotency expectations for each action."},
+    {"use": "proposal:application-security-audit", "task": "Require tenant isolation and least privilege in the test plan."},
+    {"use": "cap:debug", "task": "Verify role, cancellation, double-submit and conflict paths with fixtures."},
+    {"use": "cap:browser", "task": "Verify both parties' views on a local preview."},
+    {"use": "skill:seo-index-intent", "task": "Check declared public listing moves and shared targets. Preserve intentionally excluded and private routes as controls."},
+    {"use": "proposal:conversion-rate-optimization", "task": "Define honest completion and dispute guardrails before release."}
+  ]
+}

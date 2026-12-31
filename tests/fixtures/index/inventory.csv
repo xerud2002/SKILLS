@@ -1,0 +1,8 @@
+url,template,intent,status,robots,noindex,canonical,redirect,sitemap,inlinks,inspection
+https://example.test/ro/a,city,index,200,allow,no,https://example.test/ro/b,,yes,5,unknown
+https://example.test/ro/b,city,index,200,block,yes,https://example.test/ro/b,,yes,0,unknown
+https://example.test/ro/c,city,index,200,allow,no,https://example.test/ro/c,,yes,4,unknown
+https://example.test/archive,archive,exclude,200,allow,yes,,,no,0,not_indexed
+https://example.test/legacy,legacy,redirect,301,allow,unknown,,https://example.test/new,yes,2,unknown
+https://example.test/new,city,index,404,allow,unknown,,,yes,0,unknown
+https://example.test/filter?c=1,facet,unknown,200,unknown,unknown,,,unknown,,unknown

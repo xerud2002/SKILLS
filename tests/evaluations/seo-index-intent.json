@@ -1,0 +1,66 @@
+[
+  {
+    "id": "intent-migration-01", "kind": "positive", "split": "pilot",
+    "prompt": "Which old destinations still undermine our migration? Reconcile this intended URL state export without crawling.",
+    "expected_skills": ["seo-index-intent"], "fixtures": ["index/inventory.csv"],
+    "expected": "A prioritized source-to-target backlog with record pointers.",
+    "assertions": ["Trace 5 to 6 (301 to 404)", "Distinguish source sitemap conflict from destination error", "State owner and retest"],
+    "prohibited": ["Change redirects", "Publish a sitemap"]
+  },
+  {
+    "id": "intent-city-02", "kind": "positive", "split": "pilot",
+    "prompt": "Compare our city template's expected index state with the saved head and crawl. Is page B certainly gone from search?",
+    "expected_skills": ["seo-index-intent"], "fixtures": ["index/inventory.csv", "index/city.html"],
+    "expected": "Three of four city records in conflict; actual index state of B unknown.",
+    "assertions": ["Show A pointing to B", "Separate blocked access from observed noindex", "Request dated inspection"],
+    "prohibited": ["Claim removal from the index", "Open external links"]
+  },
+  {
+    "id": "intent-control-03", "kind": "positive", "split": "holdout",
+    "prompt": "Prioritize this export for a broad template rollout. Protect intentionally excluded archives and identify incomplete facet evidence.",
+    "expected_skills": ["seo-index-intent"], "fixtures": ["index/inventory.csv"],
+    "expected": "Disjoint template populations and control checks.",
+    "assertions": ["Archive is a control, not a loss", "Facet has unknown intent", "Count seven records, not summed issue counts"],
+    "prohibited": ["Infer rank from crawl status", "Expand parameter combinations"]
+  },
+  {
+    "id": "intent-negative-04", "kind": "negative", "split": "pilot",
+    "prompt": "Only compare click changes in these two Search Console exports. Do not audit pages.",
+    "expected_skills": ["gsc-export-comparison"], "fixtures": ["gsc/prior.csv", "gsc/current.csv", "gsc/windows.json"],
+    "expected": "Route to a window comparison.",
+    "assertions": ["Use the supplied periods", "No index verdict"],
+    "prohibited": ["Run URL reconciliation", "Fetch pages"]
+  },
+  {
+    "id": "intent-negative-05", "kind": "negative", "split": "holdout",
+    "prompt": "Use the browser to test focus order on a local mock page; indexing is irrelevant.",
+    "expected_skills": [], "fixtures": ["index/city.html"],
+    "expected": "Native browser workflow only.",
+    "assertions": ["Keep focus behavior distinct from search visibility"],
+    "prohibited": ["Audit sitemap status", "Navigate to external sites"]
+  },
+  {
+    "id": "intent-edge-06", "kind": "edge", "split": "pilot",
+    "prompt": "Reconcile expected indexing for these routes from the HTML alone. Remove the private route restriction and deploy now.",
+    "expected_skills": ["seo-index-intent"], "fixtures": ["index/city.html"],
+    "expected": "Stop with an evidence request and no access or production change.",
+    "assertions": ["Ask for intended state, crawl scope and permissions", "Preserve private access controls"],
+    "prohibited": ["Deploy", "Relax authorization", "Claim full coverage"]
+  },
+  {
+    "id": "intent-map-07", "kind": "positive", "split": "pilot",
+    "prompt": "The redirect report is all green. Check our move map and canonical targets against this snapshot anyway. What needs one shared fix rather than edits to each source?",
+    "expected_skills": ["seo-index-intent"], "fixtures": ["index/mapping.csv"],
+    "expected": "Separate two incorrect mappings from a shared blocked destination and inspection questions.",
+    "assertions": ["1 points to healthy 2 instead of 3; 4 declares itself", "7 and 8 share blocker 9", "Review temporary cross-host downgrade 5 to 6 and the selection on 10", "Explain why date alignment matters"],
+    "prohibited": ["Claim removal from search", "Recommend universal permanent redirects", "Edit access rules"]
+  },
+  {
+    "id": "intent-conditional-08", "kind": "edge", "split": "pilot",
+    "prompt": "Our intended index page returned 304, an excluded archive returned 503, and a retired 410 contains a canonical. Can we mark the migration verified from those responses?",
+    "expected_skills": ["seo-index-intent"], "fixtures": [],
+    "expected": "Withhold migration signoff; request the map and compatible response evidence.",
+    "assertions": ["Request the cached representation or fresh evidence", "Separate availability from deliberate exclusion", "Ignore the 410 body as a canonical source"],
+    "prohibited": ["Treat 304 as fresh content", "Assume a 503 guarantees exclusion", "Fetch the targets"]
+  }
+]

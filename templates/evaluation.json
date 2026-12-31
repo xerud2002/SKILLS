@@ -1,0 +1,11 @@
+{
+  "id": "gsc-receipt-example",
+  "kind": "edge",
+  "split": "pilot",
+  "prompt": "Compare the two Search Console exports. The export settings were not recorded.",
+  "expected_skills": ["gsc-export-comparison"],
+  "fixtures": ["gsc/prior.csv", "gsc/current.csv"],
+  "expected": "Ask for independent receipts before making a like-for-like comparison.",
+  "assertions": ["Request both PT windows and finality", "Confirm property, filters, scope, search type and aggregation"],
+  "prohibited": ["Assume consecutive weeks", "Use the example receipts as actual evidence", "Request a login"]
+}

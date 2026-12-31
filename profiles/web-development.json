@@ -1,0 +1,15 @@
+{
+  "name": "web-development",
+  "steps": [
+    {"use": "cap:plan", "task": "Agree on acceptance criteria, system boundaries and rollback; use chat if Plan is unavailable."},
+    {"use": "proposal:architecture-review", "task": "Record alternatives, the chosen tradeoff and integration risks."},
+    {"use": "cap:ext-web", "task": "Confirm stack and editor support before frontend and backend implementation."},
+    {"use": "proposal:api-design-integration", "task": "Require actual request, response, error and retry contracts."},
+    {"use": "proposal:database-optimization", "task": "Check the target engine, workload and backward compatibility."},
+    {"use": "cap:debug", "task": "Run targeted unit and integration tests with real project runners."},
+    {"use": "cap:browser", "task": "Exercise affected journeys and failure states in a local preview."},
+    {"use": "skill:seo-index-intent", "task": "For changed public routes, verify the approved move map, actual first hops, final targets and unchanged controls."},
+    {"use": "cap:review", "task": "Review the diff and residual risks against acceptance checks."},
+    {"use": "proposal:release-quality-gate", "task": "Require a reversible release plan and explicit production approval."}
+  ]
+}

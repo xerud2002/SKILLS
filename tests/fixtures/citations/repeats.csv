@@ -1,0 +1,10 @@
+run_id,engine,market,date,prompt_id,status,mention,linked_url,evidence
+g1,ExampleAI,GB,2026-12-01,route,complete,yes,https://other.test/a,gb-1
+g1,ExampleAI,GB,2026-12-01,route,complete,yes,https://example.test/b,gb-1
+g2,ExampleAI,GB,2026-12-01,route,complete,no,https://EXAMPLE.TEST./b,gb-2
+g3,ExampleAI,GB,2026-12-01,route,complete,yes,https://example.test:443/c,gb-3
+g4,ExampleAI,GB,2026-12-01,train,complete,no,,gb-4
+g5,ExampleAI,GB,2026-12-01,ferry,failed,unknown,,
+i1,ExampleAI,IE,2026-12-01,route,complete,yes,https://example.test/b,ie-1
+i2,ExampleAI,IE,2026-12-01,train,complete,yes,,ie-2
+i3,ExampleAI,IE,2026-12-01,coach,complete,no,https://sub.example.test/b,ie-3

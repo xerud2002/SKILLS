@@ -1,0 +1,13 @@
+{
+  "name": "laravel-stack",
+  "steps": [
+    {"use": "cap:native", "task": "Inspect composer.json, lock and existing instructions in the actual target app."},
+    {"use": "cap:boost", "task": "Use only the detected version's installed package guidance. Do not install automatically."},
+    {"use": "proposal:database-optimization", "task": "Check actual query plans, migration order and data safeguards."},
+    {"use": "proposal:api-design-integration", "task": "Confirm route contracts, policies, retries and error behavior."},
+    {"use": "proposal:typescript-react-development", "task": "Delegate to installed Inertia, Livewire or frontend guidance as applicable."},
+    {"use": "cap:debug", "task": "Use existing Pest or PHPUnit configuration on isolated data."},
+    {"use": "cap:review", "task": "Review migrations, access checks and failure handling."},
+    {"use": "cap:github", "task": "Inspect authorized CI outcomes without deploying."}
+  ]
+}

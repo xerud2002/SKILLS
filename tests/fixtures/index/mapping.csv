@@ -1,0 +1,11 @@
+url,template,intent,status,robots,noindex,canonical,redirect,sitemap,inlinks,inspection,expected_target,google_canonical
+https://example.test/moved,legacy,redirect,301,allow,unknown,,https://example.test/wrong,no,2,unknown,https://example.test/right,
+https://example.test/wrong,page,index,200,allow,no,https://example.test/wrong,,yes,3,indexed,,https://example.test/wrong
+https://example.test/right,page,index,200,allow,no,https://example.test/right,,yes,2,indexed,,https://example.test/right
+https://example.test/copy,duplicate,consolidate,200,allow,no,https://example.test/copy,,no,1,unknown,https://example.test/right,
+https://example.test/sale,promotion,redirect,302,allow,unknown,,http://partner.test/deal,no,0,unknown,http://partner.test/deal,
+http://partner.test/deal,partner,index,200,allow,no,http://partner.test/deal,,yes,1,not_indexed,,
+https://example.test/old,legacy,redirect,308,allow,unknown,,https://example.test/held,no,1,unknown,https://example.test/held,
+https://example.test/variant,duplicate,consolidate,200,allow,no,https://example.test/held,,no,1,unknown,https://example.test/held,
+https://example.test/held,page,index,200,block,yes,https://example.test/held,,yes,0,unknown,,
+https://example.test/alternate,page,index,200,allow,no,https://example.test/alternate,,yes,1,indexed,,https://example.test/right

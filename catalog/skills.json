@@ -1,0 +1,102 @@
+[
+  {
+    "name": "ai-citation-evidence",
+    "description": "Audit a saved AI search answer ledger for exact-host citations, unlinked mentions, exclusions and repeat bias. Compare shared prompts by engine, market or day. Not rankings, Search Console traffic, page writing or live prompt generation.",
+    "category": "search-evidence",
+    "version": "0.2.0",
+    "risk": "read-only",
+    "status": "pilot",
+    "owner": "Library maintainer",
+    "targets": [
+      "copilot",
+      "codex",
+      "claude"
+    ],
+    "requires": [
+      "csv"
+    ],
+    "related": [
+      "gsc-export-comparison",
+      "seo-index-intent"
+    ],
+    "reference_review": "2026-12-30",
+    "path": ".github/skills/ai-citation-evidence",
+    "profiles": [
+      "seo-and-growth",
+      "travel-affiliate"
+    ],
+    "eval_case_count": 8,
+    "sha256": {
+      "SKILL.md": "fbd97d5de0659738a0222eb899073306ec239b72236a70fcc8e77e962425743c",
+      "references/captures.md": "ab5772c4d946f9041cad0b5a376064f8978fbacf5d414656672bc7572a3b0d8e",
+      "scripts/summarize.py": "e090b114488336fd092ed3151de00c4a581894d2cdb856141bb70c856628c3b2"
+    }
+  },
+  {
+    "name": "gsc-export-comparison",
+    "description": "Compare two Google Search Console Search Analytics CSVs with window receipts. Investigate traffic drops, weighted CTR, offsetting gains, changed page or query mix and missing rows. Not GA4 funnels, URL Inspection, answer citations or API setup.",
+    "category": "search-analytics",
+    "version": "0.2.0",
+    "risk": "read-only",
+    "status": "pilot",
+    "owner": "Library maintainer",
+    "targets": [
+      "copilot",
+      "codex",
+      "claude"
+    ],
+    "requires": [
+      "csv"
+    ],
+    "related": [
+      "seo-index-intent",
+      "ai-citation-evidence"
+    ],
+    "reference_review": "2026-12-30",
+    "path": ".github/skills/gsc-export-comparison",
+    "profiles": [
+      "seo-and-growth",
+      "travel-affiliate"
+    ],
+    "eval_case_count": 8,
+    "sha256": {
+      "SKILL.md": "8190ae6f7cb0d45613136900f13d46655a34c072d91387995c65040099661742",
+      "references/windows.md": "6de3cfa855db64fd855ad5dc16ace2a6071f7f074d00ff75400ab5acee476af3",
+      "scripts/compare.py": "334d5e705903d9c64554bf29713cc4a50a2fd17f2453d349ca334f03ed9df61f"
+    }
+  },
+  {
+    "name": "seo-index-intent",
+    "description": "Check migration maps and indexability by template against a supplied URL inventory, redirects, canonicals, sitemap and dated inspection evidence. Find wrong destinations and shared blockers. Not a crawler, general SEO audit, traffic comparison or proof of indexing.",
+    "category": "technical-seo",
+    "version": "0.2.0",
+    "risk": "read-only",
+    "status": "pilot",
+    "owner": "Library maintainer",
+    "targets": [
+      "copilot",
+      "codex",
+      "claude"
+    ],
+    "requires": [
+      "csv"
+    ],
+    "related": [
+      "gsc-export-comparison"
+    ],
+    "reference_review": "2026-12-30",
+    "path": ".github/skills/seo-index-intent",
+    "profiles": [
+      "marketplace",
+      "seo-and-growth",
+      "travel-affiliate",
+      "web-development"
+    ],
+    "eval_case_count": 8,
+    "sha256": {
+      "SKILL.md": "fb1fd755b01ab244c488542a732df6dc15e237eb12701dec8bc36ad811e492cf",
+      "references/inventory.md": "313cd0d3ebaa536a81efc244642298eec101207b6e0cc31b1399073819f23e5e",
+      "scripts/reconcile.py": "eb6d205c7ca732857b43a8d3c19a0cc54ee9a916b5e4b4b1f0c28a2edf50a5f1"
+    }
+  }
+]
