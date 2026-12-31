@@ -2,7 +2,9 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSy
 import { dirname, join, resolve } from 'node:path'
 import { backup, DatabaseSync } from 'node:sqlite'
 import { exampleUrl } from './contracts.ts'
+import { dataForSeoBindings } from './dataforseo.ts'
 import { UserError } from './errors.ts'
+import { firebaseBindings } from './firebase.ts'
 import { dashboard, privateDirectory, settings } from './runtime.ts'
 
 function verify(db: DatabaseSync) {
@@ -62,6 +64,8 @@ async function snapshot(source: string, destination: string, restore: boolean) {
 
 async function preflight() {
   const config = settings()
+  firebaseBindings(process.env)
+  dataForSeoBindings(process.env)
   const [{ auditWebsite }, { exampleEvidence }, { pdf }, { Store }] = await Promise.all([
     import('./audit.ts'), import('./example.ts'), import('./pdf.ts'), import('./store.ts'),
   ])

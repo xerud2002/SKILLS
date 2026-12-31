@@ -467,7 +467,9 @@ export function Report({ team, run, sample, providers, start, refresh }: ReportP
             <p>Robots: {audit.robots}. Sitemap: {audit.sitemap}.</p>
             <p>Up to {audit.limitPages} same-origin URLs. Public HTML does not establish owner intent or Google indexing.
               The action list shows up to three examples per reconciliation group. See full counts below.</p>
-            <button className="link" onClick={() => go(team.id, 'inventory')}>Check an approved move map <ArrowRight/></button>
+            <button className="link" onClick={() => go(team.id, `inventory/${site.id}`)}>Check an approved move map <ArrowRight/></button>
+            {!isExample(site.url) && !site.archived && <a className="link" href={`#${team.id}/inspection/${site.id}`}>URL Inspection <ArrowRight/></a>}
+            {!isExample(site.url) && !site.archived && <a className="link" href={`#${team.id}/indexing/${site.id}`}>Index history <ArrowRight/></a>}
           </section>
           {audit.index ? <IndexSummary data={audit.index}/> : <Message text="Index reconciliation unavailable."/>}
         </div>}
@@ -479,7 +481,7 @@ export function Report({ team, run, sample, providers, start, refresh }: ReportP
             <table className="comparison-table"><thead><tr><th>Path</th><th>Time to headers</th><th>Decoded HTML (bytes)</th></tr></thead>
               <tbody><Paged rows={audit.pages} columns={3}>{p => <tr key={p.url}><td>{new URL(p.url).pathname}</td>
                 <td>{number(p.ttfbMs, ' ms')}</td><td>{number(p.bytes)}</td></tr>}</Paged></tbody></table>
-            <button className="link" onClick={() => go(team.id, 'vitals')}>Open performance imports <ArrowRight/></button>
+            <button className="link" onClick={() => go(team.id, `vitals/${site.id}`)}>Open performance imports <ArrowRight/></button>
           </section>
         </div>}
         {tab === 'Compare' && <div className="stack">

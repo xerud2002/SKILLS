@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, FileCode2 } from 'lucide-react'
-import { exampleUrl, isExample } from './contracts.ts'
+import { canRepairNoindex, exampleUrl, isExample } from './contracts.ts'
 import type { Audit, Finding, PageObservation } from './contracts.ts'
 import { patchFields, proposePatch, readSource, routeCandidates, sourceProject, templateHints } from './patches.ts'
 import { aboutSource } from './sampleSource.ts'
@@ -11,7 +11,7 @@ type Target = { audit: Audit; page: PageObservation; finding: Finding; track: (c
 type Draft = ReturnType<typeof proposePatch>
 
 const scope = 'Only this HTML copy was tested. No files, live pages or tracked tasks changed.'
-const limits = 'Titles are compared with the saved sample only. Image text counts include hidden images and check for the alt attribute, not its meaning or accessibility.'
+const limits = 'Titles are compared with the saved sample only. Image text counts include hidden images and check for the alt attribute, not its meaning or accessibility. Robots counts cover generic meta exclusions only, not HTTP headers or Google status.'
 
 function checkReport(audit: Audit, finding: Finding, { check }: Draft) {
   return [
@@ -36,7 +36,7 @@ function CheckSummary({ draft }: { draft: Draft }) {
     </div>
     <details>
       <summary>Compare all {rows.length} checks</summary>
-      <p>Each number counts matches in this file or, for repeated titles, other pages in the sample. Lower is better.</p>
+      <p>Each number counts matches in this file or, for repeated titles, other pages in the sample. Keep deliberate exclusions.</p>
       <table className="comparison-table" aria-label="Offline repair checks">
         <thead><tr><th scope="col">Check</th><th scope="col">Before</th><th scope="col">After</th></tr></thead>
         <tbody>{rows.map(row => <tr key={row.code}>
@@ -58,7 +58,7 @@ function Proposal({ audit, page, finding, path, source, track }: Target & { path
   const [error, setError] = useState('')
   const [approved, setApproved] = useState(false)
   const label = patchFields.get(code)
-  const automated = label && /\.html?$/i.test(path)
+  const automated = label && /\.html?$/i.test(path) && (code !== 'noindex' || canRepairNoindex(page))
   const hints = templateHints(source)
   return <section className="card padded">
     <div className="section-head"><h2>{path}</h2><span className="demo-tag">Read only</span></div>
@@ -74,7 +74,10 @@ function Proposal({ audit, page, finding, path, source, track }: Target & { path
       }}>
         {(code === 'image-size' || code === 'html-wcag/h37') && <label className="field">Image number in source
           <input type="number" min={1} max={page.html?.images} value={image} required onChange={e => setImage(e.target.value)}/></label>}
-        {code === 'zoom' || code === 'viewport' ? <p className="hint">{label}. Check the shared layout before applying.</p> :
+        {code === 'noindex' ? <label className="check"><input type="checkbox" required checked={value === 'public'}
+          onChange={e => setValue(e.target.checked ? 'public' : '')}/>
+          I confirm this is the public, preferred page and its noindex is accidental. I checked access, headers and the rendered page.</label> :
+          code === 'zoom' || code === 'viewport' ? <p className="hint">{label}. Check the shared layout before applying.</p> :
           <label className="field">{label}<input required value={value} maxLength={500} autoComplete="off" onChange={e => setValue(e.target.value)}/></label>}
         <div><button className="button primary"><FileCode2/>Build and test patch</button></div>
       </form>
@@ -84,21 +87,26 @@ function Proposal({ audit, page, finding, path, source, track }: Target & { path
         <h3>Proposed change</h3>
         <p>Lines starting with a minus are removed. Lines starting with a plus are added.</p>
         <pre className="code-preview"><code>{draft.patch}</code></pre>
+        <p>The HTML download contains the entire file, including any scripts. Inspect it as text, not as a browser preview.</p>
         <label className="check"><input type="checkbox" checked={approved} onChange={e => setApproved(e.target.checked)}/>
-          I checked the route, revision, context and proposed change. No sensitive data is in this diff.</label>
+          I checked the route, revision, context and proposed change. I approve this copy. No sensitive data is in the file or diff.</label>
         {approved && <div className="actions report-actions">
+          <DownloadFile name={`sitefold-corrected-${path.split('/').at(-1)}`} text={draft.next}>Download corrected HTML</DownloadFile>
           <DownloadFile name="sitefold.patch" text={draft.patch}>Download patch</DownloadFile>
           <DownloadFile name="sitefold-rollback.patch" text={draft.rollback}>Rollback patch</DownloadFile>
           <DownloadFile name="sitefold-check.txt" text={checkReport(audit, finding, draft)}>Download check report</DownloadFile>
         </div>}
         <details className="reading-note">
           <summary>Test on a copy and undo the change</summary>
-          <p>From the matching project root, check <code>git -c core.autocrlf=false apply --check sitefold.patch</code> on a clean staging copy.
+          <p>On a clean staging copy, replace
+            the matching file with the corrected copy or use the patch, not both. From the matching project root,
+            check <code>git -c core.autocrlf=false apply --check sitefold.patch</code> before using the patch.
             After approval, apply only the reviewed change and run the project's own build and tests.
             Check the edited page and an unchanged page. To undo, check the rollback patch the same way before applying it.</p>
         </details>
       </>}
     </> : <p className="hint">Manual review required. Only supported findings in literal HTML get automatic proposals.
+      {code === 'noindex' && ' Verify a single robots meta noindex, self-canonical and no competing directives in a fresh audit. HTML cannot change X-Robots-Tag.'}
       For dynamic pages, trace the route to its metadata provider, shared layout or CMS field. Review the generated HTML separately.</p>}
     <p><b>Verify:</b> {finding.verify} Track the finding before making changes, then mark it ready for retest and run an authorized audit with equivalent coverage.</p>
     <button className="link" onClick={() => track(code)}>Review in fix queue <ArrowRight/></button>
@@ -171,13 +179,13 @@ function ProjectPicker({ select }: { select: (project: Project) => void }) {
   </>
 }
 
-export default function SourceReview({ audit, owner, initial, track }: {
-  audit: Audit; owner: boolean; initial: string; track: (code: string) => void
+export default function SourceReview({ audit, owner, initial, initialUrl, track }: {
+  audit: Audit; owner: boolean; initial: string; initialUrl?: string | undefined; track: (code: string) => void
 }) {
   const pages = audit.pages.filter(page => page.findings.length)
   const first = pages.find(page => page.findings.some(f => f.code === initial)) ??
     pages.find(page => page.findings.some(f => f.code === 'title')) ?? pages.find(page => page.findings.some(f => patchFields.has(f.code))) ?? pages[0]
-  const [url, setUrl] = useState(first?.url)
+  const [url, setUrl] = useState(initialUrl ?? first?.url)
   const [code, setCode] = useState(initial)
   const [consent, setConsent] = useState(false)
   const [project, setProject] = useState<Project>()

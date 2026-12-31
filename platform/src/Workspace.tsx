@@ -52,8 +52,8 @@ function PageBudget({ team, value, change, label }: {
   </select></label>
 }
 
-export function AuditDialog({ url, team, providers, close, refresh }: Omit<WorkProps, 'start'> & {
-  url: string; providers: Providers; close: () => void
+export function AuditDialog({ url, team, examples, providers, close, refresh }: Omit<WorkProps, 'start'> & {
+  url: string; examples: boolean; providers: Providers; close: () => void
 }) {
   const [address, setAddress] = useState(url)
   const [error, setError] = useState('')
@@ -66,11 +66,17 @@ export function AuditDialog({ url, team, providers, close, refresh }: Omit<WorkP
     event.preventDefault()
     setBusy(true)
     const data = new FormData(event.currentTarget)
+    const measurements = { pageSpeed: data.has('pageSpeed'), crux: data.has('crux') }
     try {
       const result = await post<{ id: number }>(`${base(team.id)}/audits`, {
-        url: address, authorized: data.has('authorized'), google: data.has('google'), limitPages: budget,
+        url: address, authorized: data.has('authorized'), google: measurements.pageSpeed || measurements.crux,
+        measurements, examples: demo, limitPages: budget,
         browser: data.has('browser'), expand: budget === fullLimit || data.has('expand'),
       })
+      if (demo && !examples) {
+        location.assign(`/?examples=${team.id}#${team.id}/report/${result.id}`)
+        return
+      }
       refresh()
       go(team.id, `report/${result.id}`)
       close()
@@ -82,7 +88,7 @@ export function AuditDialog({ url, team, providers, close, refresh }: Omit<WorkP
       {team.localAudits ? ' No monthly or website quota. Choose Quick (5), Standard (100), Deep (1,000) or Full website (up to 5,000).' :
         ' Each accepted run uses one monthly audit.'}</p>
     <form className="form" onSubmit={submit}>
-      <label className="field">Website URL<input autoFocus value={address} onChange={e => setAddress(e.target.value)}
+      <label className="field">Website URL<input autoFocus readOnly={examples} value={address} onChange={e => setAddress(e.target.value)}
         required maxLength={2048} inputMode="url" placeholder="https://yourwebsite.com"/></label>
       <PageBudget label="Page limit" team={team} value={budget} change={setBudget}/>
       {!demo && team.localAudits && <p className="hint">{budget === fullLimit && 'Follow eligible discoveries until the queue empties or a safeguard stops collection. '}
@@ -98,18 +104,22 @@ export function AuditDialog({ url, team, providers, close, refresh }: Omit<WorkP
           Follow sitemap indexes and additional maps (up to {sitemapLimit} files on this origin).</label>
         {providers.browser && team.role === 'owner' && <label className="check"><input type="checkbox" name="browser"/>
           Run offline Lighthouse and JavaScript on the starting page. I trust its scripts and authorize up to {assetLimit} extra asset requests.</label>}
-        {!demo && (configured ? <label className="check"><input type="checkbox" name="google"/>
-          Send the starting URL to {[providers.pageSpeed && 'PageSpeed', providers.crux && 'CrUX'].filter(Boolean).join(' and ')}. Google quotas apply.</label> :
-          <p className="hint">Use Web Vitals imports or configure Google keys for real-user data. Offline replay is a lab check only.</p>)}
+        {!demo && (configured ? <>
+          {providers.pageSpeed && <label className="check"><input type="checkbox" name="pageSpeed"/>
+            Send the starting URL to PageSpeed Insights for a mobile lab test. Google may load the page and its resources.</label>}
+          {providers.crux && <label className="check"><input type="checkbox" name="crux"/>
+            Send the starting URL to CrUX for real phone visitor measurements, if available.</label>}
+          <small>Google quotas apply only to the services selected for this run.</small>
+        </> : <p className="hint">Use Web Vitals imports or configure Google keys in Connections. Offline replay is a lab check only.</p>)}
       </fieldset>
       <Message text={error}/>
       <button className="button primary" disabled={busy}>{busy ? 'Starting…' : 'Start audit'}<ArrowRight/></button>
-      <div className="actions demo-choices">
+      <details open={examples || demo}><summary>Practice with offline examples</summary><div className="actions demo-choices">
         {address !== exampleUrl && <button type="button" className="link" onClick={() => { setAddress(exampleUrl); setError('') }}>Use the offline example instead</button>}
         {address !== peerUrl && <button type="button" className="link" onClick={() => { setAddress(peerUrl); setError('') }}>Use Harbor example</button>}
         {team.localAudits && address !== atlasUrl && <button type="button" className="link"
           onClick={() => { setAddress(atlasUrl); setBudget(fullLimit); setError('') }}>Try Atlas (1,201 offline URLs)</button>}
-      </div>
+      </div></details>
     </form>
   </Dialog>
 }
@@ -149,7 +159,9 @@ function Monitor({ site, team, refresh, start }: WorkProps & { site: Site }) {
   </section>
 }
 
-export function Projects({ page, initialSite, ...props }: WorkProps & { page: 'sites' | 'history' | 'monitoring'; initialSite: number }) {
+export function Projects({ page, initialSite, examples, ...props }: WorkProps & {
+  page: 'sites' | 'history' | 'monitoring'; initialSite: number; examples: boolean
+}) {
   const { team, start, refresh } = props
   const [filter, setFilter] = useState(initialSite)
   const [error, setError] = useState('')
@@ -172,10 +184,14 @@ export function Projects({ page, initialSite, ...props }: WorkProps & { page: 's
       <div><h1>{history ? 'Audit history' : monitor ? 'Monitoring' : 'Websites'}</h1>
         <p className="lead muted">{history ? 'All manual and scheduled runs, including archived websites.' :
           monitor ? 'Runs while the server is on. Missed intervals run once on restart. No browser or Google measurements. Full website includes additional sitemaps.' :
-          !team.id ? 'Explore a real audit of a synthetic website.' : team.localAudits ? `${sites.length} active websites / ${team.used} audits this month` :
-            `${sites.length} of ${limits.sites} active sites / ${team.used} of ${limits.runs} audits this month`}</p>
+          examples ? 'These websites are synthetic. No requests are sent to Google or a public website.' :
+          team.localAudits ? `${sites.length} active websites / Only saved observations are shown here.` :
+            `${sites.length} active websites / Workspace limits: ${limits.sites} sites, ${team.used} of ${limits.runs} audits this month, including examples`}</p>
       </div>
-      {editor && <button className="button primary" onClick={() => start()}><Plus/>New audit</button>}
+      {editor && <div className="actions">
+        {!examples && !history && !monitor && sites.length > 0 && <a className="button" href={`#${team.id}/connections`}>Connect a website</a>}
+        <button className="button primary" onClick={() => start()}><Plus/>New audit</button>
+      </div>}
     </div>
     {history && team.runs.length > 0 ? <>
       <label className="field narrow">Website<select value={filter} onChange={e => setFilter(Number(e.target.value))}>
@@ -192,11 +208,14 @@ export function Projects({ page, initialSite, ...props }: WorkProps & { page: 's
           </button>
         }}</Paged>
       </div>
-    </> : !sites.length ? <div className="card empty">
+    </> : history ? <div className="card empty"><h2>No audits yet</h2>
+      <p>Saving a website or connecting a data source does not start an audit.</p>
+    </div> : !sites.length ? <div className="card empty">
       <div className="site-tile"><Globe/></div><h2>Start with a website</h2>
-      <p>Add a permitted public URL or explore the sample without any external requests.</p>
-      {editor && <div className="actions"><button className="button primary" onClick={() => start()}>Add a website</button>
-        <button className="button" onClick={() => start(exampleUrl)}>Try the example</button></div>}
+      <p>{examples ? 'Practice without external requests.' :
+        'Save an address to connect your data without crawling. A technical audit works without a Google account.'}</p>
+      {editor && (examples ? <button className="button" onClick={() => start(exampleUrl)}>Try the example</button> :
+        <a className="button primary" href={`#${team.id}/connections`}>Connect a website <ArrowRight/></a>)}
     </div> : monitor && chosen ? <>
       <MonitorView team={team} sites={sites} site={chosen} refresh={refresh} choose={setFilter}/>
       <Monitor key={`${chosen.id}-${chosen.schedule}-${chosen.limitPages}`} site={chosen} {...props}/>
@@ -208,6 +227,14 @@ export function Projects({ page, initialSite, ...props }: WorkProps & { page: 's
             {team.role === 'owner' && <button className="icon" title="Archive website" aria-label={`Archive ${site.url}`}
               onClick={() => { setError(''); setConfirm(site) }}><Archive size={17}/></button>}</div>
           <h2>{shortUrl(site.url)}</h2>
+          {!examples && <a className="link" href={`#${team.id}/connections/${site.id}`}>Data sources <ArrowRight/></a>}
+          {!run && <>
+            <p>No technical audit yet. Saved measurements are separate from audit findings.</p>
+            <div className="section-head">
+              <a className="link" href={`#${team.id}/review/${site.id}`}>Site review <ArrowRight/></a>
+              {editor && <button className="button" onClick={() => start(site.url)}>Run audit</button>}
+            </div>
+          </>}
           {run && <><div className="meta"><Status run={run}/><span>{dateLabel(run.created)}</span></div>
             <p>{run.findings === null ? run.progress : `${run.pages} URLs / ${run.findings} findings / ${run.high} high priority`}</p>
             {!!site.tracked && <p>{site.tracked} tracked {site.tracked === 1 ? 'fix' : 'fixes'}</p>}
@@ -223,7 +250,8 @@ export function Projects({ page, initialSite, ...props }: WorkProps & { page: 's
         </section>
       })}</div>}
     {confirm && <Dialog title="Archive website" close={() => setConfirm(undefined)}>
-      <p>Stop monitoring {shortUrl(confirm.url)} and hide it from active websites. Reports stay in history. Audit this URL again to restore it.</p>
+      <p>Stop monitoring {shortUrl(confirm.url)} and hide it from active websites. Reports stay in history.
+        {' '}{examples ? 'Audit this example again' : 'Save the same URL in Connections'} to restore it.</p>
       <Message text={error}/><button className="button primary" onClick={() => archive(confirm)}>Archive website</button>
     </Dialog>}
   </div>
@@ -248,14 +276,14 @@ export function Settings({ team, refresh, start, providers }: WorkProps & { prov
   }
   return <div className="stack">
     <div><h1>Team &amp; plan</h1><p className="lead muted">{team.localAudits ?
-      'Local crawling has no website or monthly quota. Plans control team size and PDF branding only.' :
+      `${team.localTools ? 'Local' : 'Extended'} crawling has no website or monthly quota. Plans control team size and PDF branding only.` :
       'Plans enforce limits without charging money. Usage resets on the first of each UTC month.'}</p></div>
     {!team.id ? <section className="card padded"><h2>Example workspace</h2>
       <p>Create your own workspace to save websites, work with a team and customize PDF reports.</p>
       <button className="button primary" onClick={() => start()}>Get started <ArrowRight/></button></section> : <>
       <section className="card padded">
         <h2>Workspace settings</h2>
-        <p>{team.used}{!team.localAudits && ` of ${plans[team.plan].runs}`} audits this UTC month, including queued, scheduled and failed runs.</p>
+        <p>{team.used}{!team.localAudits && ` of ${plans[team.plan].runs}`} audits this UTC month, including examples, queued, scheduled and failed runs.</p>
         <form className="form" onSubmit={event => {
           event.preventDefault()
           const data = new FormData(event.currentTarget)
@@ -277,7 +305,8 @@ export function Settings({ team, refresh, start, providers }: WorkProps & { prov
       </section>
       <Message text={error}/>{notice && <p role="status" className="hint">{notice}</p>}
       <section className="card padded"><h2>Team access</h2>
-        <p className="muted">Viewers can read and export reports. Editors can also audit websites, review alerts and import evidence. Only owners control schedules, local source selection, browser replay, local AI, Google and plans.</p>
+        <p className="muted">Viewers can read and export saved reports. Editors can also audit websites, review alerts and import specialist evidence.
+          Only owners can authorize providers including paid DataForSEO reports, import traffic totals, preview Business Profile or control schedules, local source selection, browser replay, local AI and plans.</p>
         {team.members.map(m => <div className="member" key={m.name}><UserRound size={16}/><strong>{m.name}</strong>
           <span>{m.role}</span>{owner && m.role !== 'owner' &&
             <button className="link" disabled={busy} onClick={() => save('members', { name: m.name, role: 'remove' })}>Remove</button>}</div>)}
@@ -295,9 +324,14 @@ export function Settings({ team, refresh, start, providers }: WorkProps & { prov
       <div className="section-head"><h2>Optional connections</h2>
         <a className="link" href={`#${team.id}/connections`}>Setup guide <ArrowRight/></a>
       </div>
-      <p className="muted">Configure providers on the local server, never in a report. Google access is opt-in per request.</p>
+      <p className="muted">Configure providers on the server, never in a report. Settings do not verify access. Authorize each read separately in Connections.</p>
       <dl className="readings">
-        <dt>Search Console OAuth</dt><dd>{providers.search ? 'Configured' : 'Not configured'}</dd>
+        <dt>Google OAuth (Search Console, URL Inspection, GA4, optional Business Profile)</dt><dd>{providers.search ? 'Settings found' : 'Not configured'}</dd>
+        {team.trafficSetup && <>
+          <dt>Bing Webmaster Tools</dt><dd>{team.trafficSetup.bing ? 'Settings found' : 'Not configured'}</dd>
+          <dt>Firebase reporting</dt><dd>{team.trafficSetup.firebase.length ? 'Check bindings in Connections' : 'Not configured'}</dd>
+        </>}
+        {team.seoSetup && <><dt>DataForSEO (paid, manual)</dt><dd>{team.seoSetup.maxCostUsd === null ? 'Not configured' : 'Settings found'}</dd></>}
         <dt>PageSpeed Insights</dt><dd>{providers.pageSpeed ? 'Configured' : 'Not configured'}</dd>
         <dt>Chrome UX Report</dt><dd>{providers.crux ? 'Configured' : 'Not configured'}</dd>
         <dt>Browser replay</dt><dd>{providers.browser ? 'Owner opt-in' : 'Disabled'}</dd>

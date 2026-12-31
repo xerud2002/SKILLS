@@ -25,10 +25,23 @@ Copilot or changing skill permissions.
 - [Site review](platform/README.md#site-review): investigate search, content,
   accessibility, layout, performance, conversion and citation evidence. Ask
   Sitefold about the findings without needing a language model.
+- [Index history](platform/README.md#index-history): authorize a Google
+  Search Console URL Inspection sample, then repeat it to see which exact
+  pages entered, left or returned to the index. The first check is a
+  baseline, not a reconstruction. Missing traffic is not a deindexing signal.
+- [Traffic & conversions](platform/README.md#traffic-and-conversions):
+  compare GA4 sources, events and devices, Bing Webmaster traffic, restricted
+  Firebase reports or owner-supplied ad and sales totals. Yahoo and AI
+  referrals are attributed visits, not citations. Google Business Profile
+  has a separate opt-in, temporary owner view. Never sum overlapping reports.
+- [SEO intelligence](platform/README.md#seo-intelligence): preview DataForSEO
+  costs locally, then optionally authorize **one paid report** on Google
+  visibility, ranked keywords and pages, competitors, backlinks, search
+  position or AI mentions. Market estimates are separate from measured traffic.
 - [Source review](platform/README.md#reviewing-source-and-rolling-back):
-  compare eight checks on a local HTML file and its proposed replacement.
-  Review what remains, then download the check report, patch and reverse
-  patch. Sitefold never edits or deploys a site.
+  compare nine checks on a local HTML copy, including a confirmed accidental
+  robots meta exclusion. Approve the diff before downloading the corrected
+  HTML, patch, rollback and check report. Sitefold never edits or deploys a site.
 - [Monitoring](platform/README.md#monitoring-and-alerts): schedule approved
   checks, review alerts and repair evidence, and export trend CSVs or client
   PDFs. Missing pages are not counted as verified fixes.
@@ -43,13 +56,18 @@ npm.cmd run preflight
 npm.cmd start
 ```
 
-Open `http://127.0.0.1:4173` to explore the offline example. For a larger
-offline test, create a local account and choose **New audit > Try Atlas
-(1,201 offline URLs) > Start audit**. Follow the
-[platform guide](platform/README.md) before checking a real site and for
-snapshot and recovery instructions. [Connections](platform/README.md#connection-setup)
-offers a server-specific Google and local AI checklist without collecting
-keys. The [private deployment plan](platform/PRIVATE_DEPLOYMENT.md)
+Open `http://127.0.0.1:4173`, create a local account and use **Connections >
+Save website**. Saving an address does not crawl it. Start an authorized
+audit before comparing Search Console traffic to link matched pages to the
+**Fix queue**. The [connection guide](platform/README.md#connection-setup)
+covers private Windows setup, Search Console, URL Inspection, GA4, PageSpeed
+and CrUX. No Google account is needed for a technical audit or a
+[local counts preview](platform/README.md#aggregate-csv).
+
+Examples are opt-in. Choose **Explore offline demo**, or use **Offline
+examples > New audit > Try Atlas (1,201 offline URLs) > Start audit** in a
+saved workspace. Follow the [platform guide](platform/README.md) for
+snapshot and recovery instructions. The [private VPS plan](platform/PRIVATE_DEPLOYMENT.md)
 is a checklist, not a live deployment. Local plan changes never charge a payment.
 
 ## Start here

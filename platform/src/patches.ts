@@ -1,6 +1,6 @@
 import { parse } from 'parse5'
 import type { DefaultTreeAdapterTypes } from 'parse5'
-import { singleText, sizedImage, viewportFlags } from './contracts.ts'
+import { canRepairNoindex, hasNoindex, singleText, sizedImage, viewportFlags } from './contracts.ts'
 import type { Audit, PageObservation } from './contracts.ts'
 import { escapeHtml } from './guidance.ts'
 
@@ -112,6 +112,7 @@ const fields = [
   ['zoom', 'Remove zoom restrictions', 'Restricted zoom'],
   ['html-wcag/h37', 'Image alternative text', 'Images without an alt attribute'],
   ['image-size', 'Intrinsic width x height', 'Images missing a valid width or height'],
+  ['noindex', 'Allow indexing in the robots meta tag', 'Generic robots meta exclusions'],
 ] as const
 type PatchCode = typeof fields[number][0]
 export const patchFields = new Map<string, string>(fields.map(([code, label]) => [code, label]))
@@ -145,6 +146,7 @@ function inspectCopy(nodes: Element[], audit: Audit, page: PageObservation) {
   const meta = (name: string) => nodes.filter(n => n.tagName === 'meta' && attr(n, 'name')?.toLowerCase() === name)
   const descriptions = meta('description')
   const viewports = meta('viewport')
+  const robots = meta('robots')
   const images = nodes.filter(n => n.tagName === 'img')
   const title = titles[0] ? titleText(titles[0]).slice(0, 240) : ''
   const description = descriptions[0] ? normalize(attr(descriptions[0], 'content') ?? '').slice(0, 500) : ''
@@ -159,8 +161,9 @@ function inspectCopy(nodes: Element[], audit: Audit, page: PageObservation) {
     zoom: Number(flags.restrictsZoom),
     'html-wcag/h37': images.filter(n => attr(n, 'alt') === undefined).length,
     'image-size': images.filter(n => !hasSize(n)).length,
+    noindex: robots.filter(n => hasNoindex(attr(n, 'content') ?? '')).length,
   } satisfies Record<PatchCode, number>
-  return { head, root, titles, descriptions, viewports, images, title, description, counts }
+  return { head, root, titles, descriptions, viewports, images, robots, title, description, counts }
 }
 
 function needsManualAltReview(image: Element) {
@@ -182,7 +185,8 @@ function compareCopies(original: Record<PatchCode, number>, draft: Record<PatchC
   if (target.after >= target.before || rows.some(row => row.after > row.before)) {
     throw new Error('The draft did not reduce the selected issue without introducing another. No patch produced.')
   }
-  const result = code === 'html-wcag/h37' ? 'Image text added. Recheck accessibility separately.' :
+  const result = code === 'noindex' ? 'Meta exclusion removed from the copy. Google indexing is not verified.' :
+    code === 'html-wcag/h37' ? 'Image text added. Recheck accessibility separately.' :
     target.after ? 'One image updated. Other images still need dimensions.' : 'This issue no longer appears in the draft.'
   return { rows, target, result }
 }
@@ -268,6 +272,26 @@ export function proposePatch(audit: Audit, page: PageObservation, path: string, 
     next = tags[0] ? attribute(source, tags[0], 'content', after) : insert(`<meta name="${key}" content="${escapeHtml(after)}">`)
     verify = parsed => parsed.filter(matches).length === 1 && parsed.some(n => matches(n) && attr(n, 'content') === after) &&
       (key === 'description' || (code === 'zoom' ? !viewportFlags(after).restrictsZoom : viewportFlags(after).deviceWidth))
+  } else if (code === 'noindex') {
+    if (value !== 'public') throw new Error('Confirm this public page should be indexed and the exclusion is accidental.')
+    if (!canRepairNoindex(page)) throw new Error('Check the header, canonical and robots directives in a fresh audit. No safe meta-only repair.')
+    const tag = current.robots[0]
+    const content = tag?.sourceCodeLocation?.attrs?.content
+    const directives = nodes.filter(n => n.tagName === 'meta' && /^(robots$|googlebot)/i.test(attr(n, 'name')?.trim() ?? ''))
+    const canonicals = nodes.filter(n => n.tagName === 'link' && attr(n, 'rel')?.toLowerCase().split(/\s+/).includes('canonical'))
+    const canonical = canonicals[0]
+    const href = canonical && attr(canonical, 'href')?.trim()
+    if (!tag || !content || tag.parentNode !== head || directives.length !== 1 || attr(tag, 'content') !== page.html.noindexMeta ||
+        canonicals.length !== 1 || canonical?.parentNode !== head || !href || URL.parse(href, page.url)?.href !== page.url ||
+        nodes.some(n => n.tagName === 'base')) {
+      throw new Error('Match the exact audited robots tag and a single self-canonical. Review conflicting or ambiguous declarations manually.')
+    }
+    before = attr(tag, 'content')!
+    after = before.replace(/noindex/i, 'index')
+    const rawContent = source.slice(content.startOffset, content.endOffset)
+    if (!/noindex/i.test(rawContent)) throw new Error('Review encoded robots directives manually. No literal noindex token found.')
+    next = source.slice(0, content.startOffset) + rawContent.replace(/noindex/i, 'index') + source.slice(content.endOffset)
+    verify = parsed => parsed.some(n => n.tagName === 'meta' && attr(n, 'name')?.toLowerCase() === 'robots' && attr(n, 'content') === after)
   } else if (code === 'language') {
     if (!root || attr(root, 'lang')?.trim() || !/^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i.test(value)) {
       throw new Error('Confirm a missing language and enter a simple language tag such as ro-RO.')

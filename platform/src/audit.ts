@@ -1,14 +1,13 @@
 import { setTimeout as wait } from 'node:timers/promises'
 import robotsParser from 'robots-parser'
 import { activeMinutes, fullLimit, isExample } from './contracts.ts'
-import type { Audit, PageObservation } from './contracts.ts'
+import type { Audit, PageObservation, Vitals } from './contracts.ts'
 import { checkBrowser } from './browser.ts'
 import { CrawlInterrupted, Frontier } from './crawl.ts'
 import type { Journal } from './crawl.ts'
 import { messageOf, UserError } from './errors.ts'
 import { exampleGet } from './example.ts'
 import { add, inspectHtml, reference } from './page.ts'
-import { liveVitals } from './performance.ts'
 import { readSitemaps } from './sitemap.ts'
 import { inventoryCsv, reconcile } from './skills.ts'
 import { agent, publicGet, startUrl } from './transport.ts'
@@ -17,7 +16,10 @@ import type { ResponseData, Transport } from './transport.ts'
 const redirects = [301, 302, 303, 307, 308]
 type Progress = (message: string) => void
 
-export type AuditExtras = { expand?: boolean; browser?: boolean; journal?: Journal; resume?: boolean }
+export type AuditExtras = {
+  expand?: boolean; browser?: boolean; journal?: Journal; resume?: boolean
+  measure?: (page: PageObservation, check?: () => void) => Promise<Vitals>
+}
 
 async function robotsPolicy(root: URL, get: Transport) {
   let url = new URL('/robots.txt', root)
@@ -267,10 +269,10 @@ export async function auditWebsite(input: string, limitPages: number, google: bo
   }
   journal?.check()
   // Provider configuration can change between stopping the server and resuming a job.
-  if (google && !demo && !stopped && !resumed && start?.html && transport === publicGet) {
+  if (google && !demo && !stopped && !resumed && start?.html && transport === publicGet && extras.measure) {
     progress('Requesting opted-in Google measurements')
-    audit.vitals = await liveVitals(start, process.env.SITEFOLD_PAGESPEED_API_KEY, process.env.SITEFOLD_CRUX_API_KEY, journal?.check)
-  } else if (google) audit.vitals.notes.push('Google was not contacted: collection stopped, resumed or had no eligible live page.')
+    audit.vitals = await extras.measure(start, journal?.check)
+  } else if (google) audit.vitals.notes.push('Google was not contacted: no eligible live measurement, collection stopped or resumed.')
   journal?.check()
   return audit
 }

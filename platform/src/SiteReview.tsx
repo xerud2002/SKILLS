@@ -1,6 +1,6 @@
 import { lazy, Suspense, useMemo, useState } from 'react'
 import { ArrowRight, CalendarClock, ChevronRight, Clock3, Globe, Plus, RefreshCw } from 'lucide-react'
-import { evidenceNames, isExample, pendingRun } from './contracts.ts'
+import { evidenceNames, hasExampleEvidence, isExample, pendingRun } from './contracts.ts'
 import type { Audit, Evidence, EvidenceKind, FieldData, Run, Workspace } from './contracts.ts'
 import { AskSitefold } from './AskSitefold.tsx'
 import { FixQueue } from './FixQueue.tsx'
@@ -9,6 +9,7 @@ import type { Action, TrackedFix } from './insights.ts'
 import { auditChange } from './monitoring.ts'
 import { GoalChoices, GrowthLab, PageTools } from './ReviewTools.tsx'
 import type { Goal } from './ReviewTools.tsx'
+import { seoReading } from './seo.ts'
 import { Specialists } from './Specialists.tsx'
 import { base, categoryIcons, dateLabel, go, Loading, Message, shortUrl, Status, useRemote, useSiteEvidence } from './ui.tsx'
 
@@ -17,11 +18,11 @@ const sections = {
   overview: 'Overview', fixes: 'Fix queue', experts: 'Specialists', growth: 'Growth lab', pages: 'Page tools',
   ask: 'Ask Sitefold', source: 'Source review',
 }
-const evidenceKinds = ['inventory', 'search', 'citations', 'vitals'] as const
+const evidenceKinds = ['inventory', 'search', 'inspection', 'analytics', 'traffic', 'seo', 'citations', 'vitals'] as const
 const fieldLine = (field: FieldData) => `LCP ${field.lcpMs === null ? 'unknown' : `${field.lcpMs} ms`} / INP ${field.inpMs === null ?
   'unknown' : `${field.inpMs} ms`} / CLS ${field.cls ?? 'unknown'}`
 
-function EvidenceReading({ data }: { data: Evidence }) {
+function EvidenceReading({ data, audit }: { data: Evidence; audit: Audit | undefined }) {
   if (data.kind === 'inventory') {
     const { matched, mismatched, unobserved } = data.result.coverage.expected_target
     return <>
@@ -33,10 +34,59 @@ function EvidenceReading({ data }: { data: Evidence }) {
     const { dates, totals, bridge, quality } = data.result
     return <>
       <strong>{totals.prior.clicks} to {totals.current.clicks} observed clicks</strong>
+      <p>{totals.prior.impressions} to {totals.current.impressions} impressions.</p>
+      {data.result.originOnly && <p>Web search for this origin within the selected property, not just the audited pages.</p>}
       <p>{dates.prior.join(' to ')} vs. {dates.current.join(' to ')} (PT)</p>
       <p>{bridge.matched_keys ? `Matched gains +${bridge.matched_gains}, losses ${bridge.matched_losses}.` : 'No shared keys.'}
         {' '}{quality.prior.at_row_limit || quality.current.at_row_limit ? 'Row limit reached. Check coverage first.' :
           'Check coverage and device mix before attributing a change.'}</p>
+    </>
+  }
+  if (data.kind === 'analytics') {
+    const { host, start, end, timeZone, activeUsers, sessions, keyEvents, warnings } = data.result
+    return <>
+      <strong>{sessions} sessions / {activeUsers} active users</strong>
+      <p>{host} across all paths and protocols &middot; {start} to {end} ({timeZone})</p>
+      <p>{keyEvents} key events. Check event definitions and consent before interpreting these as business outcomes.</p>
+      {warnings.map(warning => <p className="hint" key={warning}>{warning}</p>)}
+    </>
+  }
+  if (data.kind === 'seo') {
+    return <>
+      <strong>{seoReading(data.result)}</strong>
+      <p>DataForSEO / {data.result.target}. External research, not measured visits, conversions or Google indexing.</p>
+    </>
+  }
+  if (data.kind === 'traffic') {
+    const { current, timeZone, warnings } = data.result
+    const { sessions, clicks, clickEvents, keyEvents, conversions, leads, purchases } = current.metrics
+    const figures = [sessions !== undefined && `${sessions} sessions`, clicks !== undefined && `${clicks} clicks`,
+      clickEvents !== undefined && `${clickEvents} click events`, keyEvents !== undefined && `${keyEvents} key events`,
+      conversions !== undefined && `${conversions} conversions`, leads !== undefined && `${leads} leads`,
+      purchases !== undefined && `${purchases} purchases`].filter(Boolean)
+    return <>
+      <strong>{figures.join(' / ') || 'Open report for measured counts'}</strong>
+      <p>{current.start} to {current.end} ({timeZone}). {current.incomplete ? 'Partial coverage.' : ''}
+        {' '}One source only. Do not add overlapping conversions.</p>
+      {warnings.length > 0 && <p className="hint">{warnings[0]}</p>}
+    </>
+  }
+  if (data.kind === 'inspection') {
+    const result = data.result
+    const page = audit?.pages.find(p => p.url === result.url)
+    const canonical = result.googleCanonical
+    return <>
+      <strong>{result.verdict} / {result.coverage ?? 'Coverage not reported'}</strong>
+      <p>{result.url}</p>
+      <p>Last Google crawl: {result.lastCrawl ? dateLabel(result.lastCrawl) : 'not reported'}. Google canonical: {canonical ?? 'not reported'}</p>
+      {audit && page ? <>
+        <p>Audit {dateLabel(audit.captured)}: HTTP {page.status ?? 'unknown'}, noindex: {page.noindex}. Source canonical: {page.canonical ?? 'not observed'}</p>
+        {canonical && URL.canParse(canonical) && page.canonical && canonical !== page.canonical &&
+          <p className="hint">Canonicals differ. Check the intended destination and capture dates before changing the template.</p>}
+        {result.lastCrawl && Date.parse(result.lastCrawl) < Date.parse(audit.captured) &&
+          <p>Google crawled before this audit. Its observation may predate your change.</p>}
+      </> : <p>No matching URL in the latest audit.</p>}
+      <p>Stored index observation only. Check for intentional exclusions.</p>
     </>
   }
   if (data.kind === 'citations') {
@@ -55,28 +105,35 @@ function EvidenceReading({ data }: { data: Evidence }) {
       <p>{dateLabel(lab.measured)}. A lab report does not measure real-user Core Web Vitals.</p></> : <p>Measurements unavailable.</p>
 }
 
-function EvidenceCard({ team, siteId, kind }: { team: Workspace; siteId: number; kind: EvidenceKind }) {
+function EvidenceCard({ team, siteId, kind, audit }: { team: Workspace; siteId: number; kind: EvidenceKind; audit: Audit | undefined }) {
   const { data, error, path, saved } = useSiteEvidence(team, siteId, kind)
   const name = evidenceNames[kind]
   const add = `#${team.id}/${kind}/${siteId}`
+  const ownerOnly = kind === 'inspection' || kind === 'analytics' || kind === 'traffic' || kind === 'seo'
+  const editable = team.id > 0 && team.role !== 'viewer' && (!ownerOnly || team.role === 'owner')
   return <div className="feed">
-    <h3>{name}</h3>
+    <h3>{name}{kind === 'inspection' && ' / single URL'}</h3>
     {saved && <small>{saved.source} &middot; Saved {dateLabel(saved.created)}</small>}
-    {error ? <Message text={error}/> : data ? <EvidenceReading data={data}/> : path ?
-      <p role="status">Reading evidence...</p> : <p>No {name} evidence attached. This is not a zero result.</p>}
+    {error ? <Message text={error}/> : data ? <EvidenceReading data={data} audit={audit}/> : path ?
+      <p role="status">Reading evidence...</p> : <p>No {kind === 'inspection' ? 'single URL' : name} evidence attached. This is not a zero result.</p>}
     <div className="actions">
-      {(saved || !team.id) && <a className="link" href={saved ? `#${team.id}/evidence/${saved.id}` : add}>Open {name} <ArrowRight/></a>}
-      {team.id > 0 && team.role !== 'viewer' && <a className="link" href={add}>Add {name} evidence <ArrowRight/></a>}
+      {kind === 'inspection' && <a className="link" href={`#${team.id}/indexing/${siteId}`}>Index history ({team.sites.find(s => s.id === siteId)?.indexReports ?? 0}) <ArrowRight/></a>}
+      {(saved || (!team.id && hasExampleEvidence(kind))) && <a className="link" href={saved ? `#${team.id}/evidence/${saved.id}` : add}>Open {name} <ArrowRight/></a>}
+      {editable && <a className="link" href={add}>Add {name} evidence <ArrowRight/></a>}
     </div>
   </div>
 }
 
-function LinkedEvidence({ team, siteId }: { team: Workspace; siteId: number }) {
+function LinkedEvidence({ team, siteId, audit }: { team: Workspace; siteId: number; audit?: Audit }) {
+  const example = isExample(team.sites.find(s => s.id === siteId)!.url)
   return <section className="card padded">
-    <h2>Specialist evidence</h2>
+    <div className="section-head"><h2>Specialist evidence</h2>
+      {!example && <a className="link" href={`#${team.id}/connections/${siteId}`}>Data sources <ArrowRight/></a>}
+    </div>
     <p className="muted">{team.id ? 'Most recently saved report per workflow for this website. Check its scope and dates separately from the audit.' :
       'Independent synthetic examples processed by the local specialists. They do not describe actual traffic.'}</p>
-    <div className="feed-grid">{evidenceKinds.map(kind => <EvidenceCard key={kind} kind={kind} team={team} siteId={siteId}/>)}</div>
+    <div className="feed-grid">{evidenceKinds.filter(kind => !example || hasExampleEvidence(kind) || kind === 'vitals')
+      .map(kind => <EvidenceCard key={kind} kind={kind} team={team} siteId={siteId} audit={audit}/>)}</div>
   </section>
 }
 
@@ -146,10 +203,10 @@ function ExpertChecks({ audit, items, filter }: { audit: Audit; items: Action[];
 
 type ReviewProps = {
   team: Workspace; sample: Audit | null; section: string | undefined; revision: number; refresh: () => void
-  localAI: boolean
+  localAI: boolean; sourceRef: string | undefined
 }
 
-function ReviewPanel({ team, run, previous, sample, section, revision, refresh, busy, tracked, localAI }: ReviewProps & {
+function ReviewPanel({ team, run, previous, sample, section, revision, refresh, busy, tracked, localAI, sourceRef }: ReviewProps & {
   run: Run; previous: Run | undefined; busy: boolean; tracked: number | null
 }) {
   const [selection, setSelection] = useState({ category: '', code: '' })
@@ -163,6 +220,8 @@ function ReviewPanel({ team, run, previous, sample, section, revision, refresh, 
   if (error) return <Message text={error}/>
   if (!audit) return <Loading text="Reading the latest audit"/>
   const tab = section && Object.hasOwn(sections, section) ? section : 'overview'
+  const target = sourceRef && /^(\d+)-(\d+)-([a-z-]+)$/.exec(sourceRef)
+  const page = target && Number(target[1]) === run.id ? audit.pages[Number(target[2]) - 1] : undefined
   const visit = (name: string) => go(team.id, `review/${run.siteId}/${name}`)
   function openQueue(category: string, code = '') {
     setSelection({ category, code })
@@ -193,7 +252,7 @@ function ReviewPanel({ team, run, previous, sample, section, revision, refresh, 
         <p>Source indicators only. Pick a goal to review its pages, measure drop-off and plan an experiment.</p>
         <GoalChoices signals={journeySignals(audit)} select={next => { setGoal(next); visit('growth') }}/>
       </section>
-      <LinkedEvidence team={team} siteId={run.siteId}/>
+      <LinkedEvidence team={team} siteId={run.siteId} audit={audit}/>
     </div>}
     {tab === 'fixes' && (readTasks && !tasks.data && !tasks.error ?
       <Loading text="Reading tracked tasks"/> :
@@ -205,7 +264,10 @@ function ReviewPanel({ team, run, previous, sample, section, revision, refresh, 
     {tab === 'ask' && <AskSitefold team={team} run={run} audit={audit} previous={previous} items={items}
       localAI={localAI && team.role === 'owner'} initial={selection.code} open={code => openQueue('', code)} source={source} visit={visit} inspect={inspect}/>}
     {tab === 'source' && <Suspense fallback={<Loading text="Loading source tools"/>}>
-      <SourceReview audit={audit} owner={!!team.localAudits && team.role === 'owner'} initial={selection.code} track={code => openQueue('', code)}/>
+      {sourceRef && (!target || !page?.findings.some(f => f.code === target[3])) ?
+        <Message text="The selected audit or finding has changed. Reopen Index history and check the latest source evidence."/> :
+        <SourceReview key={sourceRef} audit={audit} owner={!!team.localTools && team.role === 'owner'}
+          initial={target ? target[3]! : selection.code} initialUrl={page?.url} track={code => openQueue('', code)}/>}
     </Suspense>}
     {tab === 'pages' && <PageTools audit={audit} url={address || audit.url} inspect={inspect}/>}
   </>
@@ -240,7 +302,7 @@ export function SiteReview({ siteId, start, ...props }: ReviewProps & { siteId: 
       <div className="actions">
         {run && <a className="button" href={`#${team.id}/report/${run.id}`}>Open audit <ArrowRight/></a>}
         {editor && <button className="button primary" disabled={busy} onClick={() => start(team.id ? site.url : '')}>
-          {team.id ? <><RefreshCw/>Run again</> : <><Plus/>New audit</>}</button>}
+          {team.id && run ? <><RefreshCw/>Run again</> : <><Plus/>New audit</>}</button>}
       </div>
     </div>
     {active.length > 1 && <label className="field narrow site-choice">Review website<select value={site.id}
@@ -249,6 +311,9 @@ export function SiteReview({ siteId, start, ...props }: ReviewProps & { siteId: 
       {run ? ` Showing the latest available report, #${run.id}.` : ' No audit report available yet.'}
       {busy && <a className="link" href={`#${team.id}/report/${newest.id}`}>View progress <ArrowRight/></a>}</p>}
     {run ? <ReviewPanel key={`${team.id}-${run.id}`} {...props} run={run} previous={previous} busy={busy} tracked={site.tracked ?? null}/> :
-      <LinkedEvidence team={team} siteId={site.id}/>}
+      <>
+        {!newest && <p className="hint run-note">No technical audit yet. Run one with permission to build the fix queue.</p>}
+        <LinkedEvidence team={team} siteId={site.id}/>
+      </>}
   </div>
 }

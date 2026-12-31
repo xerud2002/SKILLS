@@ -97,8 +97,8 @@ export function importVitals(data: unknown, target: string): Vitals {
   return { lab: readLab('lighthouseResult' in data ? data.lighthouseResult : data, target), field: null, notes: [] }
 }
 
-async function query(url: URL, provider: string, key: string, body?: object) {
-  const response = await fetch(url, {
+async function query(request: typeof fetch, url: URL, provider: string, key: string, body?: object) {
+  const response = await request(url, {
     headers: { 'X-Goog-Api-Key': key, 'Content-Type': 'application/json' },
     redirect: 'error', signal: AbortSignal.timeout(65_000),
     ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
@@ -110,7 +110,8 @@ async function query(url: URL, provider: string, key: string, body?: object) {
   return response.json()
 }
 
-export async function liveVitals(page: PageObservation, pageSpeedKey?: string, cruxKey?: string, check?: () => void): Promise<Vitals> {
+export async function liveVitals(page: PageObservation, pageSpeedKey?: string, cruxKey?: string, check?: () => void,
+  request = fetch): Promise<Vitals> {
   const vitals: Vitals = { lab: null, field: null, notes: [] }
   if (pageSpeedKey) {
     const url = new URL('https://www.googleapis.com/pagespeedonline/v5/runPagespeed')
@@ -118,8 +119,10 @@ export async function liveVitals(page: PageObservation, pageSpeedKey?: string, c
     url.searchParams.set('strategy', 'mobile')
     for (const category of ['performance', 'accessibility']) url.searchParams.append('category', category)
     try {
-      const data = await query(url, 'PageSpeed', pageSpeedKey)
-      vitals.lab = readLab(data.lighthouseResult, page.url)
+      const data = await query(request, url, 'PageSpeed', pageSpeedKey)
+      const lab = readLab(data.lighthouseResult, page.url)
+      if (lab.device !== 'mobile') throw new UserError('PageSpeed did not confirm a mobile lab run.')
+      vitals.lab = lab
     } catch (error) {
       vitals.notes.push(messageOf(error, 'PageSpeed did not return usable lab measurements.'))
     }
@@ -128,9 +131,11 @@ export async function liveVitals(page: PageObservation, pageSpeedKey?: string, c
     check?.()
     const url = new URL('https://chromeuxreport.googleapis.com/v1/records:queryRecord')
     try {
-      const data = await query(url, 'CrUX', cruxKey, { url: page.url, formFactor: 'PHONE',
+      const data = await query(request, url, 'CrUX', cruxKey, { url: page.url, formFactor: 'PHONE',
         metrics: ['largest_contentful_paint', 'interaction_to_next_paint', 'cumulative_layout_shift'] })
-      vitals.field = readField(data.record, page.url)
+      const field = readField(data.record, page.url)
+      if (field.device !== 'PHONE') throw new UserError('CrUX did not confirm phone measurements.')
+      vitals.field = field
     } catch (error) {
       vitals.notes.push(messageOf(error, 'CrUX did not return usable field data.'))
     }

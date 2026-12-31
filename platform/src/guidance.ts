@@ -55,6 +55,7 @@ const patterns = new Map([
 ])
 
 const changes = new Map([
+  ['noindex', 'First confirm the page is public and preferred. Preserve deliberate exclusions. For an accidental robots meta exclusion review its HTML or CMS field; for X-Robots-Tag check the server or CDN instead. Verify headers and rendered HTML separately.'],
   ['response', 'Separate 404/410 removals from 429/5xx availability failures. For unexpected errors, compare the route, deployment, proxy and application logs at the capture time against a working sibling.'],
   ['incomplete', 'Check the capture limits and public availability first. A missing response does not distinguish routing, server latency and an oversized page.'],
   ['slow-response', 'Compare warm and cold requests. Use existing server timing or an approved staging trace to separate connection, application, database and upstream time before changing caches.'],

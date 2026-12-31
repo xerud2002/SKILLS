@@ -15,7 +15,7 @@ function Alerts({ team, sites, refresh, choose }: MonitorProps) {
   const open = sites.reduce((n, site) => n + (site.openAlerts ?? 0), 0)
   const { data, error: readError, refreshing } = useRemote<AuditAlert[]>(team.id ? path : null, open)
   const names = new Map(sites.map(site => [site.id, shortUrl(site.url)]))
-  const visible = data?.filter(event => Boolean(event.reviewed) === reviewed) ?? []
+  const visible = data?.filter(event => names.has(event.siteId) && Boolean(event.reviewed) === reviewed) ?? []
   async function acknowledge(id: number) {
     setSaving(id)
     setError('')

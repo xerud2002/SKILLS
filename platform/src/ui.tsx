@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Accessibility, Braces, CircleAlert, Download, FileText, Gauge, LoaderCircle, Route, Smartphone, X } from 'lucide-react'
-import type { Audit, Evidence, EvidenceKind, Run, Workspace } from './contracts.ts'
+import { hasExampleEvidence } from './contracts.ts'
+import type { Audit, Evidence, EvidenceKind, PageTraffic, Run, Workspace } from './contracts.ts'
 
 export const categoryIcons = {
   'Technical SEO': Route, 'On-page SEO': FileText, Accessibility, 'Structured data': Braces, Performance: Gauge, Experience: Smartphone,
@@ -51,9 +52,10 @@ export function useRemote<T>(url: string | null, revision = 0) {
   return result?.url === url ? { ...result, refreshing: result.revision !== revision } : { data: null, error: '', refreshing: true }
 }
 
-export function useSiteEvidence(team: Workspace, siteId: number, kind: EvidenceKind) {
-  const saved = team.evidence.find(item => item.siteId === siteId && item.kind === kind)
-  const path = saved ? `${base(team.id)}/evidence/${saved.id}` : !team.id && kind !== 'vitals' ? `/api/example/evidence/${kind}` : null
+export function useSiteEvidence(team: Workspace, siteId: number, kind: EvidenceKind, source?: string) {
+  const saved = team.evidence.find(item => item.siteId === siteId && item.kind === kind && (!source || item.source === source))
+  const example = !team.id && !source && hasExampleEvidence(kind)
+  const path = saved ? `${base(team.id)}/evidence/${saved.id}` : example ? `/api/example/evidence/${kind}` : null
   return { ...useRemote<Evidence>(path), saved, path }
 }
 
@@ -95,14 +97,32 @@ export function Paged<T>({ rows, children, columns }: {
   const size = 40
   const start = offset >= rows.length ? 0 : offset
   const pager = <div className="pager actions">
-    <button className="link" disabled={!start} onClick={() => setOffset(start - size)}>Previous</button>
+    <button type="button" className="link" disabled={!start} onClick={() => setOffset(start - size)}>Previous</button>
     <span role="status">{start + 1} to {Math.min(start + size, rows.length)} of {rows.length}</span>
-    <button className="link" disabled={start + size >= rows.length} onClick={() => setOffset(start + size)}>Next</button>
+    <button type="button" className="link" disabled={start + size >= rows.length} onClick={() => setOffset(start + size)}>Next</button>
   </div>
   return <>
     {rows.slice(start, start + size).map((item, index) => children(item, start + index))}
     {rows.length > size && (columns ? <tr><td colSpan={columns}>{pager}</td></tr> : pager)}
   </>
+}
+
+export function TrafficRows({ audit, rows, inspect }: {
+  audit: Audit; rows: PageTraffic[]; inspect?: (url: string) => void
+}) {
+  return <div className="table-wrap" tabIndex={0} role="region" aria-label="Matched audit pages">
+    <table><thead><tr><th>Audit record / path</th><th>Clicks</th><th>Impressions</th></tr></thead>
+      <tbody><Paged rows={rows} columns={3}>{row => {
+        const url = audit.pages[row.record - 1]?.url
+        return <tr key={row.record}>
+          <td>#{row.record} {url && (inspect ?
+            <button className="link" onClick={() => inspect(url)}>{new URL(url).pathname}</button> : new URL(url).pathname)}</td>
+          <td>{row.prior.clicks} to {row.current.clicks}</td>
+          <td>{row.prior.impressions} to {row.current.impressions}</td>
+        </tr>
+      }}</Paged></tbody>
+    </table>
+  </div>
 }
 
 export function Dialog({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {

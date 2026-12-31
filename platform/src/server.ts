@@ -2,6 +2,8 @@ import { existsSync, mkdirSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { createApp } from './api.ts'
+import { windowsDataForSeo } from './dataforseo.ts'
+import { windowsProfile } from './googleSettings.ts'
 import { dashboard, settings } from './runtime.ts'
 import { Store } from './store.ts'
 
@@ -18,7 +20,7 @@ server.listen(port, '127.0.0.1', () => {
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   const store = new Store(database)
   store.interrupt()
-  const runtime = createApp(store, origin)
+  const runtime = createApp(store, origin, process.env, fetch, windowsProfile(port), windowsDataForSeo(port))
   server.on('request', runtime.app)
   runtime.tick()
   const monitor = setInterval(runtime.tick, 60_000).unref()
@@ -27,6 +29,7 @@ server.listen(port, '127.0.0.1', () => {
     clearInterval(monitor)
     console.log('Sitefold is pausing crawls and finishing reports before closing the database.')
     store.pauseForShutdown()
+    runtime.stopInspections()
     server.close(async () => {
       await runtime.idle()
       store.db.close()

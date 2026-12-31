@@ -25,7 +25,7 @@ auto-approval to make a prompt work.
   and minimized analysis summaries until the operator retires the database.
   Imported files are temporary; do not supply secrets, personal URLs, raw
   prompts or customer records. Review paths, page metadata and report labels
-  before sharing. Local files and downloads are not encrypted by the app.
+  before sharing. SQLite and downloads are not encrypted by the app.
   Do not enable real customer use without agreeing consent, retention,
   access, export and deletion policies.
 - To resume an authorized crawl, SQLite journals the original scope, sitemap
@@ -65,9 +65,11 @@ auto-approval to make a prompt work.
   HTML and saved sample titles in the browser only, not a server upload or
   a new audit. The optional check report contains counts, a source audit
   time and guidance, not paths, source or proposed values. It is not proof
-  of a deployed repair. Reviewed patch and rollback downloads can contain
-  source lines and surrounding context and survive
-  disconnection. Store them privately, inspect before use and retire them
+  of a deployed repair. After explicit approval a corrected HTML download
+  contains the **entire** selected document, including any scripts. Treat
+  it as untrusted source, not a safe browser preview. Patch and rollback
+  downloads contain source lines and context. All survive disconnection.
+  Store them privately, inspect before use and retire them
   under the source project's policy. Applying, testing and releasing on a
   real project require their own approval.
 - For monitoring, SQLite retains scope-aware change summaries, failure and
@@ -77,11 +79,158 @@ auto-approval to make a prompt work.
   acknowledgments remain until the database is retired. No email, webhook
   or external notification service is enabled. Agree recipients, consent,
   disclosure and retention before adding one.
-- Optional PageSpeed Insights / Chrome UX Report queries disclose the selected
-  URL to Google. Search Console uses a separate, time-limited read-only OAuth
-  grant to check property access or compare page counts. Google controls its
-  own logging and quotas. Access checks save no Google account or token.
-  No billing, paid answer generation, cloud hosting or publication is authorized.
+- Saving a public starting URL for connections stores the address in the
+  workspace, not permission to crawl it. Examples are a separate opt-in
+  view. They cannot use live providers or serve as the comparison for a real audit.
+- Only owners can opt into provider reads for sites they may share. Google
+  receives the selected property, scope, filters, dates or public URL and
+  controls its logs, retention and quotas. Each OAuth action uses one
+  session-bound, short-lived grant. Search Console and GA4 request only
+  read scopes. See the separate Business Profile exception below. No
+  account, authorization code, access or refresh token is saved. A property check alone saves no
+  data report. No background Google refresh, indexing submission, billing,
+  deployment, tracking script or website change is authorized.
+- Search Console comparisons request by-page traffic for the site's origin.
+  Save aggregate counts and, for exact URL matches in both windows, counts
+  linked by audit ID and record number, not Google's page keys or queries.
+  URL Inspection reads Google's stored index, not a live page. To detect
+  changes over time, the owner may authorize one URL or a reviewed selection
+  of up to 2,000 distinct public URLs from the starting address and latest
+  audit. Google receives a property check and one inspection per attempted
+  URL under the same read-only grant. Review paths, sharing rights, retention
+  and remaining quota first. A crawl alone never authorizes Google reads.
+  The one-time batch can continue after leaving the page; stop it in Index
+  history. Signing out ends the batch; an in-flight response cannot be
+  saved as a successful result after loss of access. An interrupted request
+  may still use quota. No automatic retry, scheduled inspection or persisted grant.
+  Workspace members can read the exact verified property, website and audit
+  reference, selected URLs (including skipped ones), observation and crawl
+  times, failures, index signals and canonical choices within the sample.
+  Do not retain raw responses, referring pages, sitemaps or inspection links.
+  SQLite and backups keep this history until retired, including after
+  archiving or disconnecting. Comparison CSVs also include URLs; keep them
+  private and retire separately. Page intent is a local review decision,
+  never inferred from traffic or sent to Google. No permission to expose
+  private pages, deploy changes or request recrawls is implied.
+  GA4 uses a separate Analytics read-only scope. The original totals read
+  is unchanged. For **Traffic & conversions**, an owner can separately
+  request aggregate totals, date, device, session source/channel and a
+  fixed list of event counts for the exact hostname, optionally including
+  the previous period. Firebase Analytics for the web uses the same GA4
+  property, not a second population. Do not request user-level records,
+  event parameters, campaign names, page locations or client IDs. Keep
+  only recognized source/channel groups, not raw referrers. AI-attributed
+  visits are not evidence of an answer, citation or ranking.
+  Optional PageSpeed and CrUX disclose the starting page to the selected
+  services. PageSpeed may load additional resources.
+- **Google Business Profile** is optional and for a listing the owner is
+  authorized to manage. Google requires `business.manage` even to view
+  performance; this permission can change listings. Require a separate
+  warning and confirmation on **each** grant. The client only GETs the
+  selected location's name and website URI to check the hostname, then
+  its selected daily performance fields. No listings search, changes,
+  review data or background grant. Keep the response out of evidence,
+  exports, logs, backups, AI and team history: one short-lived handoff to
+  the initiating owner session (single use within 60 seconds), then a
+  five-minute browser view. Discard on leaving; revoke the app in Google
+  Account permissions to withdraw consent.
+  Never import Business Profile API output as a local history file.
+  Check [Google's access and storage policy](https://developers.google.com/my-business/content/policies)
+  again before any use for clients.
+- **Bing Webmaster Tools** uses a separate one-time `webmaster.read` grant.
+  Microsoft receives the selected root site and controls API logs and
+  quotas. The site traffic endpoint may return more dates than requested;
+  keep only the selected daily clicks and impressions. No keyword, URL
+  submission, account-wide API key or refresh token. Do not treat Bing
+  totals as Yahoo-only or AI-only measurements.
+- [**DataForSEO**](../platform/README.md#seo-intelligence) is a separate,
+  optional source of market estimates, search observations and link or AI
+  index counts, not first-party visits, conversions or Google index status.
+  Before enabling it, verify account terms, the right to disclose the public
+  targets and retain summaries for this team, and a **provider-side daily
+  spend limit**. No subscriptions, balance checks, sandbox fills, schedules,
+  retries, model input, client distribution or live checks by default.
+  An owner of the bound workspace must review the local estimate and
+  explicitly authorize **one paid task** for an active real project. A
+  session-bound quote expires after ten minutes and is consumed before
+  sending. The operator's per-report ceiling blocks higher **estimates**;
+  it cannot guarantee actual billing. The configured API account pays.
+  Check its dashboard even on timeouts, interrupted saves and provider errors
+  before considering a new request.
+- Use the API login and generated API password, never the account password.
+  Keep them on the server, bound to the database instance and workspace:
+  separate local Windows DPAPI profile or private operator file outside
+  source, web roots and backups. No browser credential fields. Recheck
+  ownership on restore. Removing a binding and reloading or restarting
+  disables future reads; rotate credentials at the provider separately.
+  Requests use Basic authentication over fixed HTTPS to DataForSEO. Labs
+  and AI receive the domain without `www.` and the selected market, AI
+  also the platform; Backlinks receives the domain including subdomain
+  coverage. For a single search DataForSEO receives **only** a deliberately
+  chosen public topic plus engine, market, device and fixed search options.
+  The site match is local. Never paste search logs, personal or confidential
+  text. The topic can be held temporarily for confirmation. No audit,
+  customer record or first-party dataset is uploaded.
+- Keep only dated, minimized summaries, scope, provider charges, public
+  competitor domains and approved page matches in workspace evidence and
+  backups until retired. No raw queries, prompts, answer text, snippets,
+  search links, task IDs or provider payloads in logs, history or exports.
+  Normalized public keyword labels and eligible unmatched paths appear
+  only in the requesting owner's view for five minutes or until leaving
+  the report. Unmatched paths with query data or percent escapes are withheld.
+  The provider controls processing, logs and retention: Live
+  results generally are not kept for retrieval, **except SERP JSON (30
+  days)**. See [result storage](https://docs.dataforseo.com/v3/),
+  [terms including SERP use restrictions](https://dataforseo.com/terms-of-service)
+  and [UTC spending limits](https://dataforseo.com/help-center/limit-my-payments)
+  (checked 2026-12-31). Recheck these, privacy, data residency, consent,
+  retention and redistribution rights before client or hosted use.
+- **Firebase databases** are off by default. A server operator, not a
+  browser, binds an exact database instance, workspace, project URL and
+  site ID to a dedicated reporting dataset and service identity. The owner
+  must authorize each read and its possible cost. Google receives the
+  service identity, reporting project, fixed aggregate document or node
+  and dates. Use a separate aggregate-only project and grant only reads.
+  Service accounts use IAM rather than end-user Security Rules; scope names
+  alone are **not** a read-only guarantee. Do not use an Admin SDK default
+  key, an Owner/Editor role, personal credentials or production customer
+  storage. The operator must verify effective IAM and isolation independently.
+  Keep configuration and keys outside the checkout, web root and backups,
+  restrict access to the service identity, rotate and revoke separately.
+  A restored database retains the instance ID. Start it without bindings
+  and recheck ownership before enabling any reads. Remove bindings and
+  restart to disconnect. No database enumeration, raw orders, credentials
+  in forms, writes or automatic synchronization.
+- [**Aggregate imports**](../platform/README.md#aggregate-csv) use a fixed
+  metric vocabulary and numeric cells only. Verify the selected site,
+  provider, time zone, dates, definitions,
+  measurement consent, small-group disclosure and rights to store the
+  summaries before sharing them. Never upload customer-level exports.
+  Independent Business Profile figures are preview-only. Other authorized
+  traffic summaries and breakdowns join existing workspace evidence and
+  backups until retired; downloaded files need separate protection and
+  deletion. There is no automatic disclosure to a VPS, a model, another
+  workspace or an ad platform. Hosted access, third-party log retention,
+  costs and any Gemini integration need separate review and authorization.
+- The purpose is to investigate observed issues, not infer causes or
+  attribute sales. Workspace members can read saved summaries until the
+  operator retires the database and its backups. Disconnecting credentials
+  does not erase those reports. Confirm property rights, team disclosure,
+  measurement consent and retention before import; no individual CRM
+  records or personal data.
+- The optional Windows terminal helper protects separate Google and
+  DataForSEO files per database, port and workspace with Windows DPAPI for
+  the current Windows user, outside the repository. Only a loopback owner
+  can load the selected profile for that workspace.
+  It persists until removed by the operator. Keep the Windows profile and
+  original Google client file private. DPAPI does not protect against other
+  programs running as that user. The command includes a non-secret database
+  identifier. A restored copy keeps that identifier; retire old profiles
+  and check workspace ownership before reloading settings. Removing the
+  file requires reloading the settings or stopping the server to clear its
+  in-memory configuration. Previously authorized jobs may still finish.
+  Server-managed Google and Bing clients are instance-wide. Server-managed
+  DataForSEO and Firebase settings require explicit workspace bindings.
 - Larger samples and sitemap indexes are still bounded, same-origin reads.
   Only the workspace owner can request a browser check on a manual audit.
   This permits additional reads of declared first-party assets and execution
@@ -94,11 +243,15 @@ auto-approval to make a prompt work.
   rectangles for triage, not screenshots, field values or paragraph content.
   A replay is not a live load or field measurement. Competitor comparisons
   use existing workspace reports or the two synthetic fixtures, not new crawls.
-- The Connections guide shows server configuration flags and the callback
-  address, not credential values. Its optional checklist download includes
-  the server origin, flags, setting names and guidance. Do not put secrets
+- The Connections guide shows server configuration flags and the Google
+  and Bing callback addresses, not credential values. Workspace owners
+  can see non-secret database, workspace and site IDs and configured
+  Firebase engines and the DataForSEO estimate ceiling, not key paths or contents.
+  Its checklist download includes
+  the server origin, flags, setting names, guidance and, for a local owner,
+  the setup command with non-secret workspace and database IDs. Do not put secrets
   in it. Keep local downloads private and retire them when no longer needed.
-  Rechecking settings reads local session state only. On loopback, a
+  Rechecking settings does not send requests to Google. On loopback, a
   workspace owner can separately request a model
   check. The server reads the fixed local Ollama model list for up to five
   seconds, keeps it in memory only for the check and returns a timestamp

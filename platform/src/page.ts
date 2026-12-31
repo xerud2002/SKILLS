@@ -1,7 +1,7 @@
 import { load } from 'cheerio'
 import type { CheerioAPI } from 'cheerio'
 import { HtmlValidate } from 'html-validate'
-import { shareFields, singleText, sizedImage, viewportFlags } from './contracts.ts'
+import { hasNoindex, shareFields, simpleNoindex, singleText, sizedImage, viewportFlags } from './contracts.ts'
 import type { Finding, PageObservation } from './contracts.ts'
 import type { ResponseData } from './transport.ts'
 import { messageOf } from './errors.ts'
@@ -230,19 +230,28 @@ export async function inspectHtml(page: PageObservation, response: ResponseData,
     page.canonical, 'Verify the target is the intended equivalent page. Check it against the owner map.',
     'Confirm the target returns usable content and agrees with the approved destination.')
 
-  const directives = [generalRobotsHeader(String(headers['x-robots-tag'] ?? ''))]
+  const header = generalRobotsHeader(String(headers['x-robots-tag'] ?? ''))
+  const meta: string[] = []
   const descriptions: string[] = []
   $('meta[name]').each((_, el) => {
     const name = $(el).attr('name')?.toLowerCase()
     const content = $(el).attr('content') ?? ''
-    if (name === 'robots') directives.push(content)
+    if (name === 'robots') meta.push(content)
     if (name === 'description') descriptions.push(clean(content))
   })
-  page.noindex = directives.some(d => has(d, 'noindex') || has(d, 'none')) ? 'yes' : 'no'
-  if (page.noindex === 'yes') add(page, 'Technical SEO', 'Review', 'noindex', 'Noindex directive detected',
-    'Generic robots meta or X-Robots-Tag contains noindex or none.',
-    'Confirm the intended state. Preserve deliberate exclusions and align the sitemap.',
-    'Recheck source and rendered directives. Use dated inspection evidence for indexing status.')
+  const headerBlock = hasNoindex(header), metaBlock = meta.some(hasNoindex)
+  page.noindex = headerBlock || metaBlock ? 'yes' : 'no'
+  if (page.noindex === 'yes') {
+    page.noindexSource = headerBlock ? metaBlock ? 'both' : 'header' : 'meta'
+    const location = headerBlock ? metaBlock ? 'generic robots meta and X-Robots-Tag' : 'X-Robots-Tag' : 'generic robots meta'
+    add(page, 'Technical SEO', 'Review', 'noindex', 'Noindex directive detected',
+      `Found noindex or none in ${location}.`,
+      'Confirm the intended state. Preserve deliberate exclusions and align the sitemap.',
+      'Recheck source, response headers and rendered directives. Use dated inspection evidence for indexing status.')
+  } else delete page.noindexSource
+  const noindexMeta = meta.length === 1 && simpleNoindex(meta[0]!) && headers['x-robots-tag'] === undefined &&
+    !headers.link && !$('base[href],meta[name^="googlebot" i]').length && $('head > meta[name="robots" i]').length === 1
+    ? meta[0] : undefined
 
   const titles = $('head title')
   const title = clean(titles.first().text())
@@ -267,7 +276,7 @@ export async function inspectHtml(page: PageObservation, response: ResponseData,
 
   let internal = 0, external = 0, callLinks = 0, mailLinks = 0
   const links = new Set<string>()
-  const follow = !directives.some(d => has(d, 'nofollow') || has(d, 'none'))
+  const follow = ![header, ...meta].some(d => has(d, 'nofollow') || has(d, 'none'))
   $('a[href]').each((_, el) => {
     const href = $(el).attr('href')?.trim() ?? ''
     if (/^tel:[^?#]*\d/i.test(href)) callLinks++
@@ -296,6 +305,7 @@ export async function inspectHtml(page: PageObservation, response: ResponseData,
   }
   page.html = {
     title: title.slice(0, 240), description: description.slice(0, 500), h1: h1.slice(0, 8), headings: headings.slice(0, 64),
+    ...(noindexMeta && { noindexMeta }),
     images: $('img').length, missingAlt: $('img:not([alt])').length, internal, external,
     schemas, blocks: blocks.length, accessibilityChecked, signals, content: inspectContent($),
   }

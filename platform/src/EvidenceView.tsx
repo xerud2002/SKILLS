@@ -1,14 +1,16 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { ArrowLeft, ArrowRight, CheckCircle2, Plus, Upload } from 'lucide-react'
-import { evidenceNames, isExample } from './contracts.ts'
-import type { Evidence, EvidenceKind, Providers, Session, Site, Workspace } from './contracts.ts'
+import { evidenceNames, hasExampleEvidence, isExample, latestGoogleEnd } from './contracts.ts'
+import type { Audit, Evidence, EvidenceKind, Providers, SearchResult, Session, Site, Workspace } from './contracts.ts'
 import { IndexSummary, VitalsSummary } from './Report.tsx'
-import { base, dateLabel, DownloadFile, errorMessage, go, Loading, Message, post, shortUrl, useRemote } from './ui.tsx'
+import { base, dateLabel, DownloadFile, errorMessage, go, Loading, Message, post, TrafficRows, useRemote } from './ui.tsx'
 
 const help = {
   inventory: 'Compare observed redirects and canonicals with owner intent. Download a Pages CSV, then add reviewed intent and optional expected_target columns before importing.',
   search: 'Compare two final, comparable Search Analytics windows. Raw queries stay out of saved reports. Missing rows do not mean zero traffic.',
+  inspection: 'Read Google’s stored index status for one public URL. This is not a live test or a request for indexing.',
+  analytics: 'Read GA4 totals for the exact hostname, across paths and protocols. Tag coverage, consent and event configuration affect the counts.',
   citations: 'Count observed citations and mentions of the exact website hostname in saved answers. No scraping or paid prompts.',
   vitals: 'Import a Lighthouse report, PageSpeed response or CrUX URL record for the exact starting page. Lab and field measurements stay separate.',
 }
@@ -17,10 +19,45 @@ const percent = (value: number | null) => value === null ? 'Unknown' : `${+value
 function Summary({ data }: { data: Evidence }) {
   if (data.kind === 'inventory') return <IndexSummary data={data.result}/>
   if (data.kind === 'vitals') return <VitalsSummary data={data.result}/>
+  if (data.kind === 'traffic') return <Message text="Open this report in Traffic & conversions."/>
+  if (data.kind === 'seo') return <Message text="Open this report in SEO intelligence."/>
+  if (data.kind === 'analytics') {
+    const { host, start, end, timeZone, activeUsers, sessions, keyEvents, warnings } = data.result
+    return <section className="card padded">
+      <h2>GA4 / {host}</h2>
+      <p>{start} to {end} &middot; Property time zone: {timeZone}</p>
+      <dl className="readings">
+        <dt>Active users</dt><dd>{activeUsers}</dd>
+        <dt>Sessions</dt><dd>{sessions}</dd>
+        <dt>Key events</dt><dd>{keyEvents}</dd>
+      </dl>
+      {warnings.map(text => <p className="hint" key={text}>{text}</p>)}
+      <p>Key events are configured in GA4. They are not necessarily leads or sales. These totals are not steps of a session funnel.</p>
+    </section>
+  }
+  if (data.kind === 'inspection') {
+    const result = data.result
+    return <section className="card padded">
+      <h2>Google index observation</h2>
+      <p>{result.url}</p>
+      <dl className="readings">
+        <dt>Verdict</dt><dd>{result.verdict}</dd>
+        <dt>Coverage</dt><dd>{result.coverage ?? 'Not reported'}</dd>
+        <dt>Last Google crawl</dt><dd>{result.lastCrawl ? dateLabel(result.lastCrawl) : 'Not reported'}</dd>
+        <dt>Robots</dt><dd>{result.robots ?? 'Not reported'}</dd>
+        <dt>Indexing directive</dt><dd>{result.indexing ?? 'Not reported'}</dd>
+        <dt>Fetch</dt><dd>{result.fetchState ?? 'Not reported'}</dd>
+        <dt>Google-selected canonical</dt><dd>{result.googleCanonical ?? 'Not reported'}</dd>
+        <dt>Declared canonical seen by Google</dt><dd>{result.userCanonical ?? 'Not reported'}</dd>
+      </dl>
+      <p>Confirm the intended page and compare the last Google crawl with your release date. Exclusions and alternate canonicals can be intentional.</p>
+    </section>
+  }
   if (data.kind === 'search') {
     const { bridge, totals, dates, quality } = data.result
     return <section className="card padded">
       <h2>Observed traffic</h2>
+      {data.result.originOnly && <p>Google web search within the selected origin and property, grouped by page. Not restricted to the starting path.</p>}
       <p className="muted">Search Analytics rows only. Privacy suppression and export limits can change coverage.</p>
       {(quality.prior.at_row_limit || quality.current.at_row_limit) && <Message text="An export reached its row limit. Coverage may be incomplete."/>}
       <div className="table-wrap" tabIndex={0} role="region" aria-label="Traffic by window">
@@ -53,12 +90,27 @@ function Summary({ data }: { data: Evidence }) {
   </section>
 }
 
-function Results({ path }: { path: string }) {
+function MatchedPages({ team, linked }: { team: Workspace; linked: NonNullable<SearchResult['linked']> }) {
+  const { runId, pages } = linked
+  const { data, error } = useRemote<Audit>(pages.length ? `${base(team.id)}/audits/${runId}` : null)
+  return <section className="card padded">
+    <h2>Matched pages / audit #{runId}</h2>
+    <p>{pages.length} exact audit URLs observed in both periods. The table shows prior to current counts. Omitted pages are unknown.</p>
+    <Message text={error}/>
+    {data ? <TrafficRows audit={data} rows={pages}/> : !error && pages.length > 0 && <Loading text="Reading audit paths"/>}
+    <a className="link" href={`#${team.id}/report/${runId}`}>Open this audit <ArrowRight/></a>
+  </section>
+}
+
+function Results({ path, team }: { path: string; team: Workspace }) {
   const { data, error } = useRemote<Evidence>(path)
   if (error) return <Message text={error}/>
   if (!data) return <Loading text="Reading evidence"/>
   return <>
     <Summary data={data}/>
+    {data.kind === 'search' && data.result.originOnly && (data.result.linked ?
+      <MatchedPages team={team} linked={data.result.linked}/> :
+      <p className="hint">No audit was available for page matching. Run an authorized audit, then compare traffic again to link findings.</p>)}
     <div className="actions">
       <DownloadFile src={path} name={`${data.kind}-summary.json`}>Download JSON</DownloadFile>
     </div>
@@ -97,15 +149,39 @@ function Answers({ count, setCount }: { count: number; setCount: (n: number) => 
   </>
 }
 
-function ImportForm({ kind, site, team, providers, refresh }: {
+function InspectionPicker({ team, site }: { team: Workspace; site: Site }) {
+  const last = team.runs.find(run => run.siteId === site.id && run.findings !== null)
+  const { data, error } = useRemote<Audit>(last ? `${base(team.id)}/audits/${last.id}` : null)
+  return <>
+    <label className="field">URL to inspect<select name="url" required>
+      <option value={site.url}>{site.url}</option>
+      {data?.pages.filter(p => p.url !== site.url).map(p => <option key={p.url}>{p.url}</option>)}
+    </select></label>
+    <Message text={error}/>
+    <p>{last ? data ? `Starting URL and records from audit #${last.id}.` : 'Only the starting URL is available until the audit loads.' :
+      'Run a technical audit to select more pages.'} Only the selected URL is sent to URL Inspection.</p>
+  </>
+}
+
+function ImportForm({ kind, site, team, providers, refresh, verified }: {
   kind: EvidenceKind; site: Site; team: Workspace; providers: Providers; refresh: () => void
+  verified: Session['verified']
 }) {
-  const [mode, setMode] = useState<'file' | 'manual' | 'google'>('file')
+  const googleOnly = kind === 'analytics' || kind === 'inspection'
+  const live = (kind === 'search' || googleOnly) && !isExample(site.url) && team.role === 'owner' && providers.search
+  const [mode, setMode] = useState<'file' | 'manual' | 'google'>(live ? 'google' : 'file')
   const [includeData, setIncludeData] = useState(false)
   const [count, setCount] = useState(1)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const live = kind === 'search' && !isExample(site.url) && team.role === 'owner' && providers.search
+  const target = new URL(site.url)
+  const checkOnly = kind === 'search' && !includeData
+  const latest = latestGoogleEnd()
+  if (googleOnly && !live) return <div className="hint">
+    {isExample(site.url) ? 'Google reads are unavailable for offline examples.' : team.role !== 'owner' ?
+      'A workspace owner can authorize a read.' :
+      <a className="link" href={`#${team.id}/connections/${site.id}`}>Configure Google OAuth in Connections <ArrowRight/></a>}
+  </div>
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -115,9 +191,10 @@ function ImportForm({ kind, site, team, providers, refresh }: {
     const path = `${base(team.id)}/sites/${site.id}`
     try {
       if (mode === 'google') {
+        const period = { days: Number(form.get('days')), end: form.get('end') }
         const { url } = await post<{ url: string }>(`${path}/google`, {
-          property: form.get('property'), checkOnly: !includeData,
-          ...(includeData ? { days: Number(form.get('days')), end: form.get('end') } : {}),
+          kind, ...(kind === 'analytics' ? { propertyId: form.get('propertyId') } : { property: form.get('property') }),
+          ...(kind === 'inspection' ? { url: form.get('url') } : checkOnly ? { checkOnly } : period),
         })
         location.assign(url)
         return
@@ -144,8 +221,8 @@ function ImportForm({ kind, site, team, providers, refresh }: {
     finally { setBusy(false) }
   }
   return <section className="card padded">
-    <div className="section-head"><h2>Add evidence</h2>
-      {(kind === 'citations' || live) && <div className="segmented">
+    <div className="section-head"><h2>{mode === 'google' ? 'One-time Google read' : 'Add evidence'}</h2>
+      {(kind === 'citations' || (live && !googleOnly)) && <div className="segmented">
         <button type="button" aria-pressed={mode === 'file'} onClick={() => setMode('file')}>Import files</button>
         {live ? <button type="button" aria-pressed={mode === 'google'} onClick={() => setMode('google')}>Google OAuth</button> :
           <button type="button" aria-pressed={mode === 'manual'} onClick={() => setMode('manual')}>Record answers</button>}
@@ -154,22 +231,43 @@ function ImportForm({ kind, site, team, providers, refresh }: {
     <form className="form" onSubmit={submit}>
       {kind === 'inventory' && <FileInput name="inventory" text="URL inventory CSV"/>}
       {kind === 'vitals' && <FileInput name="report" text="Performance report JSON" json/>}
-      {kind === 'search' && (mode === 'google' ? <>
-        <p>Check read access to this exact property with Google. No tokens are saved. A check alone does not request traffic data.</p>
-        <label className="field">Search Console property<input required name="property" maxLength={2048} defaultValue={`${new URL(site.url).origin}/`}/></label>
-        <label className="check"><input type="checkbox" checked={includeData} onChange={e => setIncludeData(e.target.checked)}/>
-          Also compare traffic and save a summary for the team. Up to 25,000 page rows per period.</label>
-        {includeData && <>
-          <label className="field">End date (PT, at least three days ago)<input required name="end" type="date"/></label>
-          <label className="field">Compare consecutive windows<select name="days"><option value="7">7 days</option><option value="28">28 days</option></select></label>
+      {mode === 'google' && <>
+        {kind === 'analytics' ? <>
+          <label className="field">GA4 property ID<input required name="propertyId" inputMode="numeric" pattern="[1-9][0-9]{0,19}"
+            maxLength={20} autoComplete="off" placeholder="Numeric ID, not G-..."/></label>
+          <p>Find it in Google Analytics &gt; Admin &gt; Property details. Use a property that measures {target.hostname}.
+            No tag is installed. No user identifiers or event details are requested.</p>
+        </> : <>
+          <label className="field">Search Console property<input required name="property" maxLength={2048}
+            defaultValue={verified?.property ?? `${target.origin}/`}/></label>
+          <p>Use the exact URL prefix including its trailing slash, or the verified Domain property, for example <code>sc-domain:example.org</code>.</p>
+          {verified && <p role="status" className="hint">Google confirmed read access to {verified.property} at {dateLabel(verified.checked)}.
+            No traffic imported. Select Also compare traffic and authorize again to save counts.</p>}
         </>}
-      </> : <>
+        {kind === 'inspection' && <InspectionPicker team={team} site={site}/>}
+        {kind === 'search' && <>
+          <label className="check"><input type="checkbox" checked={includeData} onChange={e => setIncludeData(e.target.checked)}/>
+            Also compare traffic for {target.origin} and save a summary for the team. Up to 25,000 page rows per period.</label>
+          {includeData && <p>Run a technical audit first to match affected pages. Only exact URLs observed in both windows can be linked.</p>}
+        </>}
+        {(includeData || kind === 'analytics') && <div className="form-grid">
+          <label className="field">End date ({kind === 'search' ? 'PT' : 'property time zone'})<input required name="end" type="date"
+            max={latest} defaultValue={latest}/></label>
+          <label className="field">{kind === 'search' ? 'Compare consecutive windows' : 'Report period'}
+            <select name="days"><option value="7">7 days</option><option value="28">28 days</option></select></label>
+        </div>}
+        <p className="hint">Authorizes this read only. Google quotas apply. No OAuth tokens are saved. {checkOnly ?
+          'A property check alone does not request traffic data or save a report.' :
+          'Continue only if authorized to share these measurements with workspace members. The summary stays in the local database.'}</p>
+      </>}
+      {kind === 'search' && mode === 'file' && <>
         <div className="form-grid"><FileInput name="prior" text="Prior CSV"/><FileInput name="current" text="Current CSV"/>
           <FileInput name="receipts" text="Window receipts JSON" json/>
           <label className="field">Group by<select name="by">{['key', 'country', 'device', 'page', 'query'].map(key => <option key={key}>{key}</option>)}</select></label>
         </div>
-        {!live && <p className="muted">Google OAuth requires a configured client, a public project and owner access.</p>}
-      </>)}
+        {!live && <p className="muted">Google OAuth requires a public project and owner access.{' '}
+          {!isExample(site.url) && <a className="link" href={`#${team.id}/connections/${site.id}`}>Connection guide <ArrowRight/></a>}</p>}
+      </>}
       {kind === 'citations' && <>
         {mode === 'manual' ? <Answers count={count} setCount={setCount}/> : <FileInput name="ledger" text="Answer ledger CSV"/>}
         <details><summary>Compare two cohorts (optional)</summary>
@@ -182,48 +280,56 @@ function ImportForm({ kind, site, team, providers, refresh }: {
       </>}
       {mode !== 'google' && <p className="muted">Authorized, sanitized evidence only. UTF-8, up to 4 MiB per file. Only the summary is kept for your workspace.</p>}
       <Message text={error}/>
-      <div><button className="button primary" disabled={busy}><Upload/>{busy ? 'Working…' :
-        mode === 'google' ? (includeData ? 'Continue to Google' : 'Check property access') : 'Analyze & save'}</button></div>
+      <div><button className="button primary" disabled={busy}>{mode === 'google' ? <ArrowRight/> : <Upload/>}{busy ? 'Working…' :
+        mode === 'google' ? (checkOnly ? 'Check property access' : 'Continue to Google') : 'Analyze & save'}</button></div>
     </form>
   </section>
 }
 
 export function EvidenceView({ team, providers, verified, kind, id, siteId, refresh, start }: {
-  team: Workspace; providers: Providers; verified: Session['verified']; kind: EvidenceKind; id?: number | undefined
+  team: Workspace; providers: Providers; verified: Session['verified']; kind: Exclude<EvidenceKind, 'traffic' | 'seo'>; id?: number | undefined
   siteId?: number | undefined
   refresh: () => void; start: () => void
 }) {
   const active = team.sites.filter(s => !s.archived)
-  const [selected, setSelected] = useState(siteId ?? verified?.siteId ?? active[0]?.id)
+  const selected = siteId ?? active.find(s => s.id === verified?.siteId)?.id ?? active[0]?.id ?? team.sites[0]?.id
   const current = team.evidence.find(item => item.id === id)
-  const site = current ? team.sites.find(s => s.id === current.siteId) : active.find(s => s.id === selected)
-  const saved = team.evidence.filter(item => item.kind === kind)
-  if (!current && selected !== undefined && !site) return <Message text="This website is not active. Select another website from Site review."/>
+  const site = team.sites.find(s => s.id === (current?.siteId ?? selected))
+  const saved = team.evidence.filter(item => item.kind === kind && item.siteId === site?.id)
+  if (selected !== undefined && !site) return <Message text="This website is unavailable. Select another website from Site review."/>
   return <div className="stack">
     <div>
-      {id && <button className="link back" onClick={() => go(team.id, kind)}><ArrowLeft/>Back to evidence</button>}
+      {id && site && <button className="link back" onClick={() => go(team.id, `${kind}/${site.id}`)}><ArrowLeft/>Back to evidence</button>}
       <h1>{evidenceNames[kind]}</h1><p className="muted lead">{help[kind]}</p>
+      {team.id > 0 && site && !site.archived && !isExample(site.url) && (kind === 'inspection' || kind === 'search') &&
+        <a className="link" href={`#${team.id}/indexing/${site.id}`}>Compare indexing reports <ArrowRight/></a>}
+      {site && !site.archived && !isExample(site.url) && kind === 'analytics' &&
+        <a className="link" href={`#${team.id}/traffic/${site.id}`}>Compare GA4 sources, clicks and key events <ArrowRight/></a>}
     </div>
     {!team.id ? <>
       <section className="card padded section-head"><div><h2>Example workspace</h2>
-        <p className="muted">{kind === 'vitals' ? 'This example has no real-user performance data.' :
+        <p className="muted">{!hasExampleEvidence(kind) ? 'No live Google measurements are available in this example.' :
           'The results below come from a synthetic sample processed locally.'}</p></div>
         <button className="button primary" onClick={start}>Use my evidence <ArrowRight/></button>
       </section>
-      {kind !== 'vitals' && <Results path={`/api/example/evidence/${kind}`}/>}
+      {hasExampleEvidence(kind) && <Results team={team} path={`/api/example/evidence/${kind}`}/>}
     </> : current && site ? <>
-      <div className="meta"><span><CheckCircle2/>{shortUrl(site.url)}</span><span>{current.source}</span><span>{dateLabel(current.created)}</span>
-        {!site.archived && <a className="link" href={`#${team.id}/review/${site.id}`}>Site review <ArrowRight/></a>}</div>
-      <Results path={`${base(team.id)}/evidence/${current.id}`}/>
+      <div className="meta"><span className="exact-url"><CheckCircle2/>{site.url}</span><span>{current.source}</span><span>Saved {dateLabel(current.created)}</span>
+        {!site.archived && <>
+          <a className="link" href={`#${team.id}/review/${site.id}`}>Site review <ArrowRight/></a>
+          {team.runs.some(r => r.siteId === site.id && r.findings !== null) &&
+            <a className="link" href={`#${team.id}/review/${site.id}/fixes`}>Latest fix queue <ArrowRight/></a>}
+        </>}</div>
+      <Results team={team} path={`${base(team.id)}/evidence/${current.id}`}/>
     </> : <>
-      {team.role !== 'viewer' && (site ? <>
-        <label className="field narrow">Website<select value={site.id} onChange={e => setSelected(Number(e.target.value))}>
-          {active.map(s => <option key={s.id} value={s.id}>{shortUrl(s.url)}</option>)}</select></label>
-        {verified?.siteId === site.id && <p role="status" className="hint">Google confirmed read access to {verified.property} at {dateLabel(verified.checked)}.
-          No traffic imported. A comparison requires a new authorization.</p>}
-        <ImportForm key={`${kind}-${site.id}`} kind={kind} team={team} site={site} providers={providers} refresh={refresh}/>
-      </> : <div className="card empty"><p>Add a website or run the local example before attaching evidence.</p>
-        <button className="button primary" onClick={start}><Plus/>New audit</button></div>)}
+      {site ? <>
+        <label className="field narrow">Website<select value={site.id} onChange={e => go(team.id, `${kind}/${e.target.value}`)}>
+          {team.sites.map(s => <option key={s.id} value={s.id}>{s.url}{s.archived && ' (archived)'}</option>)}</select></label>
+        {team.role !== 'viewer' && !site.archived &&
+          <ImportForm key={`${kind}-${site.id}-${providers.search}`} kind={kind} team={team} site={site} providers={providers}
+            verified={verified?.siteId === site.id ? verified : undefined} refresh={refresh}/>}
+      </> : <div className="card empty"><p>Add a website before attaching evidence.</p>
+        {team.role !== 'viewer' && <a className="button primary" href={`#${team.id}/connections`}>Connections <ArrowRight/></a>}</div>}
       <section className="card padded"><h2>Saved comparisons &amp; reports</h2>
         {!saved.length && <p className="muted">No saved reports for this workflow yet.</p>}
         {saved.map(entry => <button key={entry.id} className="saved-row" onClick={() => go(team.id, `evidence/${entry.id}`)}>

@@ -1,8 +1,25 @@
+import type { SeoReport } from './seo.ts'
+import type { FirebaseEngine, TrafficReport } from './traffic.ts'
+
 export const exampleUrl = 'https://example.test/'
 export const peerUrl = 'https://harbor.test/'
 export const atlasUrl = 'https://atlas.test/'
 export const googleCallbackPath = '/api/google/callback'
+export const bingCallbackPath = '/api/bing/callback'
+export const googleSource = 'Google OAuth'
+export const inspectionLimit = 2_000
+export const searchScope = 'https://www.googleapis.com/auth/webmasters.readonly'
+export const analyticsScope = 'https://www.googleapis.com/auth/analytics.readonly'
+export const businessScope = 'https://www.googleapis.com/auth/business.manage'
 export const isExample = (url: string) => url === exampleUrl || url === peerUrl || url === atlasUrl
+export function offsetDay(date: string, count: number) {
+  const day = new Date(date)
+  day.setUTCDate(day.getUTCDate() + count)
+  return day.toISOString().slice(0, 10)
+}
+export function latestGoogleEnd() {
+  return offsetDay(new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Los_Angeles' }), -3)
+}
 export const plans = {
   Starter: { sites: 3, runs: 20, pages: 5, seats: 1 },
   Studio: { sites: 20, runs: 200, pages: 100, seats: 5 },
@@ -32,7 +49,7 @@ export type Session = {
 }
 export type Site = {
   id: number; url: string; limitPages: number; schedule: Schedule
-  nextRun: string | null; scheduleError: string | null; archived: boolean; tracked?: number; openAlerts?: number
+  nextRun: string | null; scheduleError: string | null; archived: boolean; tracked?: number; openAlerts?: number; indexReports?: number
 }
 export type AuditChange = {
   previous: number; comparable: number; added: number; notSeen: number; responses: number; newErrors: number
@@ -55,10 +72,15 @@ export const pendingRun = (r: Run) => ['queued', 'running', 'pausing', 'paused',
 export const evidenceNames = {
   inventory: 'Index & migration',
   search: 'Search Console',
+  inspection: 'URL Inspection',
+  analytics: 'Google Analytics 4',
+  traffic: 'Traffic & conversions',
+  seo: 'SEO intelligence',
   citations: 'AI citations',
   vitals: 'Performance',
 }
 export type EvidenceKind = keyof typeof evidenceNames
+export const hasExampleEvidence = (kind: EvidenceKind) => kind === 'inventory' || kind === 'search' || kind === 'citations'
 export type EvidenceItem = {
   id: number; siteId: number; kind: EvidenceKind; created: string; source: string
 }
@@ -66,6 +88,11 @@ export type Workspace = Membership & {
   plan: Plan; brand: string; used: number; members: { name: string; role: Role }[]
   sites: Site[]; runs: Run[]; evidence: EvidenceItem[]
   localAudits?: boolean
+  localTools?: boolean
+  windowsGoogle?: Pick<Providers, 'search' | 'pageSpeed' | 'crux'>
+  windowsInstance?: string
+  trafficSetup?: { instance: string; bing: boolean; firebase: { siteId: number; engine: FirebaseEngine }[] }
+  seoSetup?: { instance: string; windows: boolean; maxCostUsd: number | null }
 }
 
 export const categories = ['Technical SEO', 'On-page SEO', 'Accessibility', 'Structured data', 'Performance', 'Experience'] as const
@@ -78,6 +105,9 @@ export const shareFields = ['title', 'type', 'url', 'image'] as const
 export const singleText = (count: number, text: string) => count === 1 && !!text.trim()
 export const sizedImage = (width: string | undefined, height: string | undefined) =>
   [width, height].every(value => /^0*[1-9]\d*$/.test(value?.trim() ?? ''))
+export const hasNoindex = (value: string) => value.toLowerCase().split(/[\s,]+/).some(token => token === 'noindex' || token === 'none')
+export const simpleNoindex = (value: string) => value.length <= 64 &&
+  /^ *(?:noindex(?: *, *(?:no)?follow)?|(?:no)?follow *, *noindex) *$/i.test(value)
 
 export function viewportFlags(viewport: string) {
   const deviceWidth = /(?:^|[,;\s])width\s*=\s*device-width(?:$|[,;\s])/i.test(viewport)
@@ -93,10 +123,11 @@ export type PageSignals = {
 export type PageObservation = {
   url: string; status: number | null; robots: 'allow' | 'block' | 'unknown'
   noindex: 'yes' | 'no' | 'unknown'; canonical: string | null; redirect: string | null
+  noindexSource?: 'meta' | 'header' | 'both'
   sitemap: 'yes' | 'no' | 'unknown'; inlinks: number; ttfbMs: number | null
   bytes: number | null; findings: Finding[]; inlinkRecords?: number[]
   html: {
-    title: string; description: string; h1: string[]; headings: number[]
+    title: string; description: string; h1: string[]; headings: number[]; noindexMeta?: string
     images: number; missingAlt: number; internal: number; external: number
     schemas: string[]; blocks: number; accessibilityChecked: boolean; signals?: PageSignals
     content?: {
@@ -104,6 +135,10 @@ export type PageObservation = {
       largestForm: number; formsWithoutSubmit: number
     }
   } | null
+}
+export function canRepairNoindex(page: PageObservation) {
+  return page.status === 200 && page.robots === 'allow' && page.noindex === 'yes' && page.noindexSource === 'meta' &&
+    page.canonical === page.url && !!page.html?.noindexMeta && simpleNoindex(page.html.noindexMeta)
 }
 export type Layout = {
   width: number; height: number; layoutWidth: number; overflow: number
@@ -139,8 +174,15 @@ export type IndexResult = {
 }
 type SearchMetrics = { clicks: number; impressions: number; ctr_pct: number | null }
 type SearchChange = { clicks: number; impressions: number; ctr_pp: number | null }
+export type PageTraffic = {
+  record: number
+  prior: Pick<SearchMetrics, 'clicks' | 'impressions'>
+  current: Pick<SearchMetrics, 'clicks' | 'impressions'>
+}
 export type SearchResult = {
   dates: { current: string[]; prior: string[] }
+  originOnly?: boolean
+  linked?: { runId: number; pages: PageTraffic[] }
   totals: { prior: SearchMetrics; current: SearchMetrics; delta: SearchChange }
   dimensions: string[]; by: string; segment_count: number
   segments: {
@@ -162,9 +204,38 @@ export type CitationResult = {
   }[]
   comparison?: { shared_prompts: number; delta_pp: number | null } | undefined
 }
+export type InspectionResult = {
+  url: string; verdict: string; coverage: string | null; lastCrawl: string | null
+  robots: string | null; indexing: string | null; fetchState: string | null
+  googleCanonical: string | null; userCanonical: string | null
+}
+export const indexStates = ['indexed', 'excluded', 'error', 'unknown', 'failed', 'skipped', 'pending'] as const
+export type IndexState = typeof indexStates[number]
+export type IndexCapture = {
+  id: number; siteId: number; property: string; runId: number | null; evidenceId: number | null
+  created: string; finished: string | null; stopped: string | null; total: number
+  counts: Record<IndexState, number>
+}
+export type IndexReading = {
+  reportId: number; record: number; url: string; observed: string | null; state: IndexState
+  issue: string | null; result: InspectionResult | null
+}
+export type IndexSample = {
+  id: number; siteId: number; property: string
+  rows: (IndexReading & { seenBefore: boolean; wasIndexed: boolean })[]
+  overlaps: { id: number; shared: number }[]
+}
+export type AnalyticsResult = {
+  host: string; start: string; end: string; timeZone: string
+  activeUsers: number; sessions: number; keyEvents: number; warnings: string[]
+}
 export type Evidence =
   | { kind: 'inventory'; result: IndexResult }
   | { kind: 'search'; result: SearchResult }
+  | { kind: 'inspection'; result: InspectionResult }
+  | { kind: 'analytics'; result: AnalyticsResult }
+  | { kind: 'traffic'; result: TrafficReport }
+  | { kind: 'seo'; result: SeoReport }
   | { kind: 'citations'; result: CitationResult }
   | { kind: 'vitals'; result: Vitals }
 export type Audit = {

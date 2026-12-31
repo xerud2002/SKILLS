@@ -4,7 +4,7 @@ import { UserError } from './errors.ts'
 
 const platform = resolve(import.meta.dirname, '..')
 const defaults = join(platform, 'var')
-export const dashboard = join(platform, 'dist', 'client-v2')
+export const dashboard = join(platform, 'dist', 'client-v7')
 
 function inside(parent: string, path: string) {
   const part = relative(parent, path)
@@ -33,11 +33,17 @@ export function settings(env: NodeJS.ProcessEnv = process.env) {
       throw new UserError('Set SITEFOLD_ORIGIN to the exact HTTPS proxy origin, without a path or trailing slash.')
     }
   }
+  if (env.SITEFOLD_CRAWL_PROFILE !== undefined && env.SITEFOLD_CRAWL_PROFILE !== 'extended') {
+    throw new UserError('Set SITEFOLD_CRAWL_PROFILE=extended or leave it unset.')
+  }
   if (env.SITEFOLD_BROWSER !== undefined && !['chrome', 'msedge'].includes(env.SITEFOLD_BROWSER)) {
     throw new UserError('Choose chrome or msedge for SITEFOLD_BROWSER.')
   }
   if (Boolean(env.SITEFOLD_GOOGLE_CLIENT_ID) !== Boolean(env.SITEFOLD_GOOGLE_CLIENT_SECRET)) {
-    throw new UserError('Set both Search Console client settings or neither.')
+    throw new UserError('Set both Google OAuth client settings or neither.')
+  }
+  if (Boolean(env.SITEFOLD_BING_CLIENT_ID) !== Boolean(env.SITEFOLD_BING_CLIENT_SECRET)) {
+    throw new UserError('Set both Bing Webmaster OAuth client settings or neither.')
   }
   if (env.SITEFOLD_OLLAMA_MODEL && (!/^[a-z0-9][\w.-]{0,79}(:[\w.-]{1,60})?$/i.test(env.SITEFOLD_OLLAMA_MODEL) ||
       /cloud/i.test(env.SITEFOLD_OLLAMA_MODEL) || external?.protocol === 'https:')) {

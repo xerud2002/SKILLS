@@ -131,6 +131,44 @@ test('HTML proposals are tied to the saved page, escaped, reversible and verifie
   assert.throws(() => proposePatch(audit, page, '../index.html', aboutSource, 'title', 'About'), /safe project/)
 })
 
+test('only a confirmed, unambiguous meta exclusion on the same public canonical can be changed', async () => {
+  const tag = '<meta name="robots" content="noindex, nofollow">'
+  const source = '\uFEFF<!doctype html>\r\n<html><head><title>One</title>\r\n' +
+    `<link rel="canonical" href="/">\r\n${tag}\r\n</head><body>Review</body></html>`
+  function scan(body: string, header?: string) {
+    return report(async url => {
+      if (url.pathname !== '/') return response(404)
+      const result = html(body.slice(1))
+      if (header) result.headers['x-robots-tag'] = header
+      return result
+    }, 1)
+  }
+  const audit = await scan(source)
+  function build(copy: string, intent: string, sample = audit) {
+    return proposePatch(sample, sample.pages[0]!, 'index.html', copy, 'noindex', intent)
+  }
+  assert.throws(() => build(source, ''), /accidental/)
+  const draft = build(source, 'public')
+  assert.equal(draft.next, source.replace('noindex, nofollow', 'index, nofollow'))
+  assert.equal(draft.check.target.before, 1)
+  assert.equal(draft.check.target.after, 0)
+  assert.equal((await scan(draft.next)).pages[0]?.noindex, 'no')
+  assert.match(draft.rollback, /\+<meta name="robots" content="noindex, nofollow">/)
+  const spaced = source.replace('content="noindex, nofollow"', "CONTENT = 'noindex, nofollow'")
+  assert.equal(build(spaced, 'public').next, spaced.replace('noindex', 'index'))
+  assert.throws(() => build(source.replace('noindex', 'no&#105;ndex'), 'public'), /literal noindex/)
+  for (const copy of [
+    source.replace('href="/"', 'href="/other"'), source.replace('nofollow', 'follow'),
+    source.replace(tag, tag + tag), source.replace(tag, tag + '<meta name="googlebot" content="noindex">'),
+  ]) assert.throws(() => build(copy, 'public'), /ambiguous/)
+  for (const blocked of [
+    await scan(source, 'noindex'), await scan(source, 'googlebot: noindex'), await scan(source.replace(tag, ''), 'noindex'),
+    await scan(source.replace('noindex, nofollow', 'none')), await scan(source.replace('href="/"', 'href="/other"')),
+  ]) assert.throws(() => build(source, 'public', blocked), /No safe meta-only repair/)
+  delete audit.pages[0]!.noindexSource
+  assert.throws(() => build(source, 'public'), /fresh audit/)
+})
+
 test('source review reads only manifest signals and targets the chosen image without changing siblings', async () => {
   const files = [
     new File(['{"dependencies":{"next":"*"},"scripts":{"test":"not shown"}}'], 'package.json'),

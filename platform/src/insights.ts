@@ -1,5 +1,5 @@
 import { allFindings, recheckIndex, recheckRule, severities, shareFields } from './contracts.ts'
-import type { Audit, Finding, PageObservation } from './contracts.ts'
+import type { Audit, Finding, PageObservation, PageTraffic, SearchResult } from './contracts.ts'
 
 const owners = {
   'Technical SEO': 'SEO & engineering', 'On-page SEO': 'Content', Accessibility: 'Design & engineering',
@@ -46,6 +46,22 @@ export function actionPlan(audit: Audit) {
 }
 
 export type Action = ReturnType<typeof actionPlan>[number]
+
+export function trafficByFinding(audit: Audit, runId: number, linked: SearchResult['linked']) {
+  if (linked?.runId !== runId) return null
+  const groups = new Map<string, PageTraffic[]>()
+  for (const row of linked.pages) {
+    const page = audit.pages[row.record - 1]
+    if (!page) return null
+    for (const code of new Set(page.findings.map(finding => finding.code))) {
+      const rows = groups.get(code) ?? []
+      rows.push(row)
+      groups.set(code, rows)
+    }
+  }
+  return groups
+}
+
 export const fixStages = ['Planned', 'In progress', 'Ready for retest', 'Reviewed'] as const
 export type FixStage = typeof fixStages[number]
 export type TrackedFix = {

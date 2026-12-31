@@ -1,12 +1,12 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ArrowRight, ChevronRight, ClipboardList } from 'lucide-react'
-import { categories } from './contracts.ts'
-import type { Audit, Run, Workspace } from './contracts.ts'
+import { categories, googleSource, isExample } from './contracts.ts'
+import type { Audit, PageTraffic, Run, Workspace } from './contracts.ts'
 import { guidance, repairBrief } from './guidance.ts'
-import { fixStages } from './insights.ts'
+import { fixStages, trafficByFinding } from './insights.ts'
 import type { Action, TrackedFix } from './insights.ts'
-import { base, DownloadFile, errorMessage, Message, Paged, post } from './ui.tsx'
+import { base, dateLabel, DownloadFile, errorMessage, Message, Paged, post, TrafficRows, useSiteEvidence } from './ui.tsx'
 
 type QueueProps = {
   audit: Audit; team: Workspace; run: Run; items: Action[]; fixes: TrackedFix[] | null
@@ -71,9 +71,28 @@ function Retest({ team, run, fix }: { team: Workspace; run: Run; fix: TrackedFix
   </div>
 }
 
+function FindingTraffic({ audit, rows, count, inspect }: Pick<QueueProps, 'audit' | 'inspect'> & {
+  rows: PageTraffic[]; count: number
+}) {
+  if (!rows.length) return <p className="hint">No listed affected page matched both windows. Traffic change is unknown.</p>
+  function totals(metric: 'clicks' | 'impressions') {
+    const prior = rows.reduce((sum, row) => sum + row.prior[metric], 0)
+    const current = rows.reduce((sum, row) => sum + row.current[metric], 0)
+    return `${prior} to ${current} (${current > prior ? '+' : ''}${current - prior})`
+  }
+  return <div className="hint">
+    <b>Search Console: {rows.length} of {count} affected URLs matched both windows.</b>
+    <p>Clicks: {totals('clicks')}. Impressions: {totals('impressions')}.{rows.length < count && ' Other URLs are unknown.'}</p>
+    <TrafficRows audit={audit} rows={rows} inspect={inspect}/>
+  </div>
+}
+
 export function FixQueue({ audit, team, run, items, fixes, busy, refresh, inspect, selection, ask, source }: QueueProps) {
   const [category, setCategory] = useState(selection.category)
   const [stage, setStage] = useState('')
+  const search = useSiteEvidence(team, run.siteId, 'search', googleSource)
+  const result = search.data?.kind === 'search' ? search.data.result : undefined
+  const traffic = useMemo(() => trafficByFinding(audit, run.id, result?.linked), [audit, run.id, result])
   const current = new Set(items.map(item => item.code))
   const tracked = new Map(fixes?.map(f => [f.item.code, f]))
   const earlier = fixes?.filter(f => !current.has(f.item.code)).map(f => f.item) ?? []
@@ -94,6 +113,18 @@ export function FixQueue({ audit, team, run, items, fixes, busy, refresh, inspec
         team.role === 'viewer' ? 'View only. An editor or owner can update tasks.' :
         'Track a rule across audits. Choose Ready for retest after making an approved change, then run another audit.'}
         {' '}Task stages do not change a website or certify a fix.</p>
+      {!isExample(audit.url) && <div className="hint">
+        <Message text={search.error}/>
+        {result && search.saved ? <>
+          <a className="link" href={`#${team.id}/evidence/${search.saved.id}`}>Search Console &middot; Saved {dateLabel(search.saved.created)} <ArrowRight/></a>
+          {traffic ? <>
+            <p>{result.dates.prior.join(' to ')} vs. {result.dates.current.join(' to ')} (PT). Matched pages only, audit #{run.id}.
+              Rules can overlap. Do not add their totals. A change in traffic does not prove a cause.</p>
+            {(result.quality.prior.at_row_limit || result.quality.current.at_row_limit) && <p>Google row limit reached. Coverage is incomplete or uncertain.</p>}
+          </> : <p>The saved comparison is not linked to audit #{run.id}. Its counts are not applied to these findings.</p>}
+        </> : !search.error && <p>{search.path ? 'Reading Search Console...' : 'No Google comparison for this website. Traffic impact is unknown.'}</p>}
+        {team.role === 'owner' && <a className="link" href={`#${team.id}/search/${run.siteId}`}>Compare search traffic <ArrowRight/></a>}
+      </div>}
       <div className="form-grid">
         <label className="field">Discipline<select value={category} onChange={e => setCategory(e.target.value)}>
           <option value="">All disciplines</option>{categories.map(c => <option key={c}>{c}</option>)}
@@ -122,6 +153,7 @@ export function FixQueue({ audit, team, run, items, fixes, busy, refresh, inspec
             <div className="actions">{item.samples.map(url => present ?
               <button className="link path-link" key={url} onClick={() => inspect(url)}>{new URL(url).pathname} <ArrowRight/></button> :
               <small key={url}>{url}</small>)}</div>
+            {present && traffic && <FindingTraffic key={search.saved?.id} audit={audit} rows={traffic.get(item.code) ?? []} count={item.count} inspect={inspect}/>}
             <p><b>Why it matters:</b> {guide.why}</p>
             <p><b>Proposed change:</b> {item.fix}</p>
             <p><b>Implementation:</b> {guide.change}</p>

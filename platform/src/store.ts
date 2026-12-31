@@ -1,11 +1,15 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
-import { allFindings, fullLimit, isExample, plans } from './contracts.ts'
-import type { Audit, AuditAlert, Evidence, Membership, Plan, Role, Run, Schedule, Site, Workspace } from './contracts.ts'
+import { allFindings, fullLimit, googleSource, indexStates, isExample, plans } from './contracts.ts'
+import type {
+  Audit, AuditAlert, Evidence, IndexCapture, IndexReading, IndexSample, InspectionResult,
+  Membership, Plan, Role, Run, Schedule, Site, Workspace,
+} from './contracts.ts'
 import { CrawlInterrupted, initialCounts } from './crawl.ts'
 import type { Journal, Step } from './crawl.ts'
 import { UserError } from './errors.ts'
+import { indexVerdict } from './indexHistory.ts'
 import { actionPlan, fixStages, retest } from './insights.ts'
 import type { TrackedFix } from './insights.ts'
 import { alertMessage, auditChange } from './monitoring.ts'
@@ -42,8 +46,21 @@ export const crawlControl = z.strictObject({
   command: z.enum(['pause', 'resume', 'cancel']), authorized: z.boolean().default(false),
 })
 const item = z.object({
-  id, siteId: id, created: z.string(), source: z.string(), kind: z.enum(['search', 'inventory', 'citations', 'vitals']),
+  id, siteId: id, created: z.string(), source: z.string(),
+  kind: z.enum(['search', 'inventory', 'citations', 'vitals', 'analytics', 'inspection', 'traffic', 'seo']),
 })
+const capture = z.object({
+  id, siteId: id, property: z.string(), runId: id.nullable(), evidenceId: id.nullable(),
+  created: z.string(), finished: z.string().nullable(), stopped: z.string().nullable(),
+})
+const reading = z.object({
+  reportId: id, record: id, url: z.string(), state: z.enum(indexStates), observed: z.string().nullable(),
+  issue: z.string().nullable(), result: z.string().nullable(),
+})
+function indexReading(row: Record<string, unknown>): IndexReading {
+  const data = reading.parse(row)
+  return { ...data, result: data.result ? JSON.parse(data.result) : null }
+}
 const fix = z.object({ code: z.string().min(1).max(100), stage: z.enum(fixStages), baselineId: id, afterId: id, revision: id })
 export const fixChange = z.strictObject({
   runId: id, code: fix.shape.code, stage: fix.shape.stage.nullable(), revision: z.int().nonnegative(),
@@ -67,6 +84,7 @@ export type Job = { id: number; url: string; limitPages: number; google: boolean
 export class Store {
   db: DatabaseSync
   localAudits = true
+  localTools = true
 
   constructor(path: string) {
     this.db = new DatabaseSync(path)
@@ -112,6 +130,18 @@ export class Store {
         id INTEGER PRIMARY KEY, siteId INTEGER NOT NULL REFERENCES sites, created TEXT NOT NULL, kind TEXT NOT NULL,
         source TEXT NOT NULL, result TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS index_reports (
+        id INTEGER PRIMARY KEY, siteId INTEGER NOT NULL REFERENCES sites, property TEXT NOT NULL,
+        runId INTEGER REFERENCES runs, evidenceId INTEGER UNIQUE REFERENCES evidence,
+        created TEXT NOT NULL, finished TEXT, stopped TEXT
+      );
+      CREATE INDEX IF NOT EXISTS site_index_reports ON index_reports(siteId,property,id);
+      CREATE TABLE IF NOT EXISTS index_readings (
+        reportId INTEGER NOT NULL REFERENCES index_reports, record INTEGER NOT NULL, url TEXT NOT NULL,
+        observed TEXT, state TEXT NOT NULL DEFAULT 'pending', issue TEXT, result TEXT,
+        PRIMARY KEY(reportId,record), UNIQUE(reportId,url)
+      );
+      CREATE INDEX IF NOT EXISTS url_readings ON index_readings(url,reportId);
       CREATE TABLE IF NOT EXISTS fixes (
         siteId INTEGER NOT NULL REFERENCES sites, code TEXT NOT NULL, stage TEXT NOT NULL,
         baselineId INTEGER NOT NULL REFERENCES runs, afterId INTEGER NOT NULL REFERENCES runs,
@@ -123,6 +153,15 @@ export class Store {
       );
       CREATE INDEX IF NOT EXISTS open_alerts ON monitor_events(siteId) WHERE reviewed IS NULL AND message!='';
     `)
+  }
+
+  windowsInstance() {
+    // A new database can reuse both the old port and numeric workspace IDs.
+    this.db.exec(`CREATE TABLE IF NOT EXISTS windows_setup (
+      id INTEGER PRIMARY KEY CHECK(id=1), instance TEXT NOT NULL
+    );
+    INSERT OR IGNORE INTO windows_setup VALUES(1,lower(hex(randomblob(12))));`)
+    return z.string().regex(/^[a-f0-9]{24}$/).parse(this.db.prepare('SELECT instance FROM windows_setup WHERE id=1').get()?.instance)
   }
 
   transaction<T>(fn: () => T): T {
@@ -198,11 +237,14 @@ export class Store {
   dashboard(userId: number, teamId: number): Workspace {
     const team = this.access(userId, teamId)
     return {
-      ...team, used: this.usage(teamId), localAudits: this.localAudits,
+      ...team, used: this.usage(teamId), localAudits: this.localAudits, localTools: this.localTools,
       members: z.array(member).parse(this.db.prepare(`SELECT a.name,m.role FROM accounts a JOIN members m ON a.id=m.userId
         WHERE teamId=? ORDER BY m.role='owner' DESC,a.name`).all(teamId)),
-      sites: z.array(site.extend({ tracked: z.int().nonnegative(), openAlerts: z.int().nonnegative() })).parse(this.db.prepare(`SELECT s.*,
+      sites: z.array(site.extend({
+        tracked: z.int().nonnegative(), openAlerts: z.int().nonnegative(), indexReports: z.int().nonnegative(),
+      })).parse(this.db.prepare(`SELECT s.*,
         (SELECT COUNT(*) FROM fixes f WHERE f.siteId=s.id) AS tracked,
+        (SELECT COUNT(*) FROM index_reports i WHERE i.siteId=s.id) AS indexReports,
         (SELECT COUNT(*) FROM monitor_events m WHERE m.siteId=s.id AND reviewed IS NULL AND message!='') AS openAlerts
         FROM sites s WHERE s.teamId=? ORDER BY s.id DESC`).all(teamId)),
       runs: this.db.prepare(`SELECT ${reportColumns},
@@ -302,24 +344,34 @@ export class Store {
     return limits
   }
 
+  private prepareSite(teamId: number, url: string, maxSites: number, limitPages?: number) {
+    const existing = this.db.prepare('SELECT id,archived FROM sites WHERE teamId=? AND url=?').get(teamId, url)
+    if (existing && !existing.archived && limitPages === undefined) return id.parse(existing.id)
+    if (!this.localAudits && (!existing || existing.archived)) {
+      const active = this.db.prepare('SELECT COUNT(*) AS n FROM sites WHERE teamId=? AND archived=0').get(teamId)
+      if (Number(active?.n) >= maxSites) throw new UserError('Active website limit reached. Archive a site or change plan.', 409)
+    }
+    if (existing && this.busy(id.parse(existing.id))) throw new UserError('An audit is already in progress for this website.', 409)
+    const saved = this.db.prepare(`INSERT INTO sites(teamId,url,limitPages) VALUES(?,?,?)
+      ON CONFLICT(teamId,url) DO UPDATE SET archived=0,
+      limitPages=CASE WHEN schedule='off' THEN excluded.limitPages ELSE sites.limitPages END RETURNING id`)
+      .get(teamId, url, limitPages ?? 5)
+    return id.parse(saved?.id)
+  }
+
+  addSite(teamId: number, url: string) {
+    return this.transaction(() => this.prepareSite(teamId, url, this.checkLimit(teamId, 5).sites))
+  }
+
   reserve(teamId: number, url: string, limitPages: number, google: boolean, scheduledAt?: Date,
     extras: { browser: boolean; expand: boolean } = { browser: false, expand: false }): Job {
     return this.transaction(() => {
       const limits = this.checkLimit(teamId, limitPages)
       const now = scheduledAt ?? new Date()
       if (!this.localAudits && this.usage(teamId, now) >= limits.runs) throw new UserError('Monthly audit limit reached. Resets next UTC month.', 409)
-      const existing = this.db.prepare('SELECT * FROM sites WHERE teamId=? AND url=?').get(teamId, url)
-      if (!this.localAudits && (!existing || existing.archived)) {
-        const active = this.db.prepare('SELECT COUNT(*) AS n FROM sites WHERE teamId=? AND archived=0').get(teamId)
-        if (Number(active?.n) >= limits.sites) throw new UserError('Active website limit reached. Archive a site or change plan.', 409)
-      }
-      if (existing && this.busy(id.parse(existing.id))) throw new UserError('An audit is already in progress for this website.', 409)
-      const saved = this.db.prepare(`INSERT INTO sites(teamId,url,limitPages) VALUES(?,?,?)
-        ON CONFLICT(teamId,url) DO UPDATE SET archived=0,
-        limitPages=CASE WHEN schedule='off' THEN excluded.limitPages ELSE sites.limitPages END RETURNING id`)
-        .get(teamId, url, limitPages)
+      const siteId = this.prepareSite(teamId, url, limits.sites, limitPages)
       const booked = this.db.prepare(`INSERT INTO runs(siteId,created,source,state,progress)
-        VALUES(?,?,?,'queued','Waiting for the local worker')`).run(id.parse(saved?.id), now.toISOString(), scheduledAt ? 'schedule' : 'manual')
+        VALUES(?,?,?,'queued','Waiting for the local worker')`).run(siteId, now.toISOString(), scheduledAt ? 'schedule' : 'manual')
       this.db.prepare(`INSERT INTO crawl_jobs(runId,limitPages,google,browser,expand,counts) VALUES (?,?,?,?,?,?)`)
         .run(booked.lastInsertRowid, limitPages, Number(google), Number(extras.browser),
           Number(extras.expand || limitPages === fullLimit), JSON.stringify(initialCounts()))
@@ -350,6 +402,9 @@ export class Store {
   }
 
   interrupt() {
+    for (const row of this.db.prepare('SELECT id FROM index_reports WHERE finished IS NULL').all()) {
+      this.finishIndex(id.parse(row.id), 'Server interrupted. Check remaining quota and authorize a new selection.')
+    }
     this.transaction(() => {
       this.db.exec(`UPDATE runs SET state='cancelled', progress='Cancelled before the server stopped.' WHERE state='cancelling';
         DELETE FROM crawl_jobs WHERE runId IN (SELECT id FROM runs WHERE state='cancelled');
@@ -378,7 +433,7 @@ export class Store {
     if (command === 'resume' && row.state === 'paused') {
       if (!authorized && !isExample(String(row.url))) throw new UserError('Confirm permission to resume this crawl.', 403)
       this.checkLimit(teamId, id.parse(row.limitPages))
-      if (row.browser && !this.localAudits) throw new UserError('Browser replay is not available on this server.', 403)
+      if (row.browser && !this.localTools) throw new UserError('Browser replay is not available on this server.', 403)
       update.run('queued', 'Waiting to resume; robots.txt will be checked again', runId)
     } else if (command === 'pause' && row.state === 'queued') {
       update.run('paused', 'Paused before collection', runId)
@@ -478,10 +533,116 @@ export class Store {
     return JSON.parse(String(row.report))
   }
 
-  private checkLatest(teamId: number, siteId: number, runId: number) {
+  private latestAuditId(teamId: number, siteId: number) {
     this.site(teamId, siteId)
-    const latest = this.db.prepare('SELECT id FROM runs WHERE siteId=? AND report IS NOT NULL ORDER BY id DESC LIMIT 1').get(siteId)
-    if (latest?.id !== runId) throw new UserError('Use the latest available audit of this website. Refresh the site review.', 409)
+    const last = this.db.prepare('SELECT id FROM runs WHERE siteId=? AND report IS NOT NULL ORDER BY id DESC LIMIT 1').get(siteId)
+    return last ? id.parse(last.id) : null
+  }
+
+  latestUrls(teamId: number, siteId: number) {
+    const runId = this.latestAuditId(teamId, siteId)
+    if (!runId) return null
+    return { runId, urls: this.report(teamId, runId).pages.map(page => page.url) }
+  }
+
+  beginIndex(teamId: number, siteId: number, property: string, runId: number | null,
+    selection: string[] | InspectionResult) {
+    if (runId !== this.latestAuditId(teamId, siteId)) throw new UserError('The latest audit changed. Review the selection again.', 409)
+    return this.transaction(() => {
+      const single = !Array.isArray(selection)
+      const evidenceId = single ? this.save(teamId, siteId, { kind: 'inspection', result: selection }, googleSource) : null
+      const created = stamp()
+      const saved = this.db.prepare('INSERT INTO index_reports(siteId,property,runId,evidenceId,created,finished) VALUES(?,?,?,?,?,?)')
+        .run(siteId, property, runId, evidenceId, created, single ? created : null)
+      const reportId = Number(saved.lastInsertRowid)
+      const insert = this.db.prepare('INSERT INTO index_readings(reportId,record,url) VALUES(?,?,?)')
+      const urls = single ? [selection.url] : selection
+      urls.forEach((url, i) => insert.run(reportId, i + 1, url))
+      if (single) this.recordIndex(reportId, 1, selection, created)
+      return { reportId, evidenceId }
+    })
+  }
+
+  attemptIndex(reportId: number, record: number) {
+    const updated = this.db.prepare(`UPDATE index_readings SET observed=?
+      WHERE reportId=? AND record=? AND state='pending' AND observed IS NULL`).run(stamp(), reportId, record)
+    if (!updated.changes) throw new UserError('This inspection was already attempted or stopped.', 409)
+  }
+
+  recordIndex(reportId: number, record: number, result: InspectionResult | string, observed = stamp()) {
+    const failed = typeof result === 'string'
+    const updated = this.db.prepare(`UPDATE index_readings SET observed=?,state=?,issue=?,result=?
+      WHERE reportId=? AND record=? AND state='pending' AND url=coalesce(?,url)`)
+      .run(observed, failed ? 'failed' : indexVerdict(result), failed ? result : null,
+        failed ? null : JSON.stringify(result), reportId, record, failed ? null : result.url)
+    if (!updated.changes) throw new UserError('The inspection does not match a pending URL.', 409)
+  }
+
+  finishIndex(reportId: number, reason: string | null) {
+    this.transaction(() => {
+      this.db.prepare(`UPDATE index_readings SET state='failed',issue='Interrupted during inspection. This request may have consumed quota.'
+        WHERE reportId=? AND state='pending' AND observed IS NOT NULL`).run(reportId)
+      this.db.prepare("UPDATE index_readings SET state='skipped' WHERE reportId=? AND state='pending'").run(reportId)
+      this.db.prepare('UPDATE index_reports SET finished=?,stopped=? WHERE id=? AND finished IS NULL').run(stamp(), reason, reportId)
+    })
+  }
+
+  indexReports(teamId: number, siteId: number): IndexCapture[] {
+    this.site(teamId, siteId)
+    const reports = new Map<number, IndexCapture>()
+    const rows = this.db.prepare(`SELECT r.*,o.state,count(*) AS n FROM index_reports r
+      JOIN index_readings o ON o.reportId=r.id WHERE r.siteId=? GROUP BY r.id,o.state ORDER BY r.id DESC`)
+    for (const row of rows.iterate(siteId)) {
+      const reportId = id.parse(row.id)
+      const report = reports.get(reportId) ?? {
+        ...capture.parse(row), total: 0, counts: { indexed: 0, excluded: 0, error: 0, unknown: 0, failed: 0, skipped: 0, pending: 0 },
+      }
+      const state = reading.shape.state.parse(row.state)
+      report.counts[state] = id.parse(row.n)
+      report.total += report.counts[state]
+      reports.set(reportId, report)
+    }
+    return [...reports.values()]
+  }
+
+  private indexReport(teamId: number, siteId: number, reportId: number) {
+    this.site(teamId, siteId)
+    const row = this.db.prepare('SELECT * FROM index_reports WHERE id=? AND siteId=?').get(reportId, siteId)
+    if (!row) throw new UserError('Index report not found for this website.', 404)
+    if (!row.finished) throw new UserError('Wait for this index report to finish.', 409)
+    return capture.parse(row)
+  }
+
+  indexSample(teamId: number, siteId: number, reportId: number): IndexSample {
+    const { property } = this.indexReport(teamId, siteId, reportId)
+    const rows = this.db.prepare(`SELECT o.*,p.seenBefore,p.wasIndexed FROM index_readings o LEFT JOIN (
+      SELECT prev.url,1 AS seenBefore,max(prev.state='indexed') AS wasIndexed
+      FROM index_reports r JOIN index_readings prev ON prev.reportId=r.id
+      WHERE r.siteId=? AND r.property=? AND r.id<? AND r.finished IS NOT NULL AND prev.state IN ('indexed','excluded','error')
+      GROUP BY prev.url
+    ) p ON p.url=o.url WHERE o.reportId=? ORDER BY o.record`).all(siteId, property, reportId, reportId)
+    const overlaps = this.db.prepare(`SELECT r.id,count(*) AS shared FROM index_reports r
+      JOIN index_readings prev ON prev.reportId=r.id JOIN index_readings o ON o.reportId=? AND o.url=prev.url
+      WHERE r.siteId=? AND r.property=? AND r.id<? AND r.finished IS NOT NULL
+      GROUP BY r.id ORDER BY shared DESC,r.id DESC`).all(reportId, siteId, property, reportId)
+    return {
+      id: reportId, siteId, property, overlaps: z.array(z.object({ id, shared: id })).parse(overlaps),
+      rows: rows.map(row => ({ ...indexReading(row), seenBefore: !!row.seenBefore, wasIndexed: !!row.wasIndexed })),
+    }
+  }
+
+  indexTimeline(teamId: number, siteId: number, reportId: number, record: number): IndexReading[] {
+    const { property } = this.indexReport(teamId, siteId, reportId)
+    const rows = this.db.prepare(`SELECT o.* FROM index_reports r JOIN index_readings o ON o.reportId=r.id
+      WHERE r.siteId=? AND r.property=? AND r.finished IS NOT NULL AND o.url=(
+        SELECT url FROM index_readings WHERE reportId=? AND record=?
+      ) ORDER BY r.id`).all(siteId, property, reportId, record)
+    if (!rows.length) throw new UserError('URL record not found in this index report.', 404)
+    return rows.map(indexReading)
+  }
+
+  private checkLatest(teamId: number, siteId: number, runId: number) {
+    if (this.latestAuditId(teamId, siteId) !== runId) throw new UserError('Use the latest available audit of this website. Refresh the site review.', 409)
   }
 
   fixes(teamId: number, siteId: number, runId: number): TrackedFix[] {
