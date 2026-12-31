@@ -316,7 +316,8 @@ Select **Monitoring** and the website. Owners can choose **daily** or
 **weekly**, set the local **Schedule limit**, confirm the scope and **Save
 schedule**. A manual run does not silently change an active schedule. Full
 website includes additional sitemaps; other scheduled runs use one map.
-Scheduled checks never request browser replay, AI or Google. Select **off**
+Scheduled technical crawls never request browser replay, AI or Google.
+They are independent of [daily provider reports](#daily-provider-reports). Select **off**
 and save to stop future checks. The server checks every minute while on and
 queues at most one missed interval per site on startup.
 
@@ -527,6 +528,68 @@ affects **all** instances started from this folder; prefer separate process
 environments. To change or remove settings, restart only the intended
 instance with the same port and data directory. Local AI is [separate](#optional-local-ai).
 
+## Daily provider reports
+
+**Connections > Your website > Rapoarte zilnice** is the owner's daily
+reporting panel. Everything starts off. Select a site and source, review
+scope and quotas, then approve. Google and Bing redirect to the provider;
+the other sources need the operator settings described below. Settings
+alone are not proof of access. The Romanian summary links to the actual
+saved reports and suggests checks, not causes or automatic fixes.
+
+- Search Console: select the verified domain or exact origin prefix.
+  Optionally authorize 10, 100, 500 or 1,500 inspections per run. The
+  rotating selection includes the starting URL and public URLs from the
+  latest audit, including future audits. Without an audit, only the start
+  is eligible. Review disclosure and remaining shared quota before enabling.
+  The most overlapping earlier sample of the same property is used for
+  comparison. Unobserved URLs do not count as losses. Inspecting a URL
+  does not submit it for indexing or reconstruct past states.
+- GA4 acquisition: enter the numeric property ID or leave it blank. Optional
+  detection requires [Analytics Admin](https://console.cloud.google.com/apis/library/analyticsadmin.googleapis.com)
+  alongside Analytics Data. It reads [account summaries](https://developers.google.com/analytics/devguides/config/admin/v1/rest/v1beta/accountSummaries/list)
+  and [web stream addresses](https://developers.google.com/analytics/devguides/config/admin/v1/rest/v1beta/properties.dataStreams/list)
+  once. More than 20 properties, additional result pages, no match or
+  ambiguous hostnames require manual selection. The Data API still filters
+  the exact hostname. Yahoo and AI referrals are attributed traffic only.
+- Bing reads the verified origin. Firestore and Realtime Database require
+  [bound aggregate windows](#firebase-databases) and approval of possible
+  read costs. Search and traffic compare consecutive seven-day periods
+  ending three Pacific calendar days ago. PageSpeed and CrUX read only the
+  selected start URL; PageSpeed may load the page and its resources.
+  No paid DataForSEO tasks, Business Profile previews, CSV imports,
+  technical crawls or site edits are scheduled by this panel.
+
+**Server setup:** use the relevant private server settings above, not
+temporary Windows profiles. For Google and Bing daily OAuth, also set
+`SITEFOLD_SYNC_KEY_FILE` to an absolute path outside the checkout and web
+root in a dedicated, service-only writable directory. Create the key once
+as the service identity in that directory (not in this checkout):
+
+```sh
+node -e "require('node:fs').writeFileSync('sync-key.json',JSON.stringify(require('node:crypto').randomBytes(32).toString('hex')),{flag:'wx',mode:0o600})"
+```
+
+Restrict the directory to the service user (0700 on Linux; private ACL on
+Windows). Keep the whole directory out of backups. Preflight verifies key
+format, not access to a provider. Restart with the same directory and key.
+Daily refresh grants are encrypted there with AES-256-GCM, not in SQLite.
+Grant rotation replaces the protected file. Google uses separate
+[offline consent](https://developers.google.com/identity/protocols/oauth2/web-server#offline)
+per scope. Testing-mode or revoked grants can expire; stop and reconnect.
+
+The server checks due sources at startup and once per minute. One worker
+runs them sequentially. The first attempt is queued on approval; each
+attempt reserves the next 24 hours **before** the first provider call. No
+backlog replay or immediate retry. Check the last attempt and errors in
+Connections; missing responses do not replace observations with zero.
+Signing out does not stop a schedule. **Oprește colectarea zilnică**
+or archive the site to stop future reads and remove its local grant.
+An in-flight request may still consume quota. Revoke at the provider
+separately. Stop before removing settings, moving or rotating the key or
+changing Firebase bindings. Keep saved reports private until retired.
+Restore disables schedules and detaches grants. Reauthorize after recovery.
+
 ## Optional local AI
 
 The plan and all core workflows work without a model. To add drafts, first
@@ -578,12 +641,12 @@ helper limits.
 After [setup](#connection-setup), an owner can request a read for a real
 website in **Connections**. Confirm you may share saved results with
 workspace members. Business Profile is a private preview only. Reports
-are dated snapshots, never an automatic Google refresh.
+are dated snapshots. Manual actions below are independent of [daily provider reports](#daily-provider-reports).
 Each Google [OAuth action](https://developers.google.com/identity/protocols/oauth2/web-server)
 uses PKCE and single-use session-bound state valid for ten minutes.
 Search Console and GA4 use separate read-only scopes; [Business Profile](#google-business-profile)
 is the exception. Finish one Google authorization before starting
-another. No access or refresh tokens are persisted. A failed authorization
+another. Manual reads persist no access or refresh tokens. A failed authorization
 or property check saves no report. A batch already started can leave
 partial results; a failed read is never treated as a measurement.
 
@@ -633,7 +696,7 @@ production deployment are not part of the local acceptance tests.
 
 In **Connections**, save the exact public starting address without crawling.
 Choose **Open traffic dashboard > New traffic report** as the workspace
-owner. No demo reports, background refresh or trackers are added. Each read
+owner. This manual form adds no background refresh or trackers. Each read
 needs authorization for the selected website, disclosure to the provider,
 quota or charges and, except for Business Profile, sharing with the team.
 **Settings found** means configuration exists, not that access works.
@@ -742,7 +805,7 @@ that instance. Do not use an account-wide API key.
 Choose **Bing Webmaster Tools > Continue to Bing** for a single
 [`webmaster.read` authorization](https://learn.microsoft.com/en-us/bingwebmaster/oauth2).
 The callback must return the matching state to the same session within
-ten minutes. No refresh token is kept. If registration or state return
+ten minutes. This manual action keeps no refresh token. If registration or state return
 fails, use an authorized aggregate CSV; do not relax the callback check.
 The [traffic endpoint](https://learn.microsoft.com/en-us/dotnet/api/microsoft.bing.webmaster.api.interfaces.iwebmasterapi.getrankandtrafficstats?view=bing-webmaster-dotnet)
 can return extra dates and include Web, Chat, News, Images, Videos and
@@ -1018,7 +1081,7 @@ deindexing. Sitefold does not reconstruct earlier URL states from them.
    failure, loss of authorization or shutdown ends the batch. Saved readings
    remain. An interrupted attempt may consume quota; unattempted URLs are
    skipped. Review the remaining selection and authorize a new report.
-   There is no scheduled Google read or automatic retry.
+   This action neither schedules Google reads nor retries automatically.
 4. After another update, use **Repeat selection** with the same property.
    Pages absent from the latest audit are identified and left out. Use
    **Index report** and **Earlier report** to change the pair. The default

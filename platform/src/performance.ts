@@ -110,17 +110,17 @@ async function query(request: typeof fetch, url: URL, provider: string, key: str
   return response.json()
 }
 
-export async function liveVitals(page: PageObservation, pageSpeedKey?: string, cruxKey?: string, check?: () => void,
+export async function fetchVitals(target: string, pageSpeedKey?: string, cruxKey?: string, check?: () => void,
   request = fetch): Promise<Vitals> {
   const vitals: Vitals = { lab: null, field: null, notes: [] }
   if (pageSpeedKey) {
     const url = new URL('https://www.googleapis.com/pagespeedonline/v5/runPagespeed')
-    url.searchParams.set('url', page.url)
+    url.searchParams.set('url', target)
     url.searchParams.set('strategy', 'mobile')
     for (const category of ['performance', 'accessibility']) url.searchParams.append('category', category)
     try {
       const data = await query(request, url, 'PageSpeed', pageSpeedKey)
-      const lab = readLab(data.lighthouseResult, page.url)
+      const lab = readLab(data.lighthouseResult, target)
       if (lab.device !== 'mobile') throw new UserError('PageSpeed did not confirm a mobile lab run.')
       vitals.lab = lab
     } catch (error) {
@@ -131,15 +131,21 @@ export async function liveVitals(page: PageObservation, pageSpeedKey?: string, c
     check?.()
     const url = new URL('https://chromeuxreport.googleapis.com/v1/records:queryRecord')
     try {
-      const data = await query(request, url, 'CrUX', cruxKey, { url: page.url, formFactor: 'PHONE',
+      const data = await query(request, url, 'CrUX', cruxKey, { url: target, formFactor: 'PHONE',
         metrics: ['largest_contentful_paint', 'interaction_to_next_paint', 'cumulative_layout_shift'] })
-      const field = readField(data.record, page.url)
+      const field = readField(data.record, target)
       if (field.device !== 'PHONE') throw new UserError('CrUX did not confirm phone measurements.')
       vitals.field = field
     } catch (error) {
       vitals.notes.push(messageOf(error, 'CrUX did not return usable field data.'))
     }
   }
+  return vitals
+}
+
+export async function liveVitals(page: PageObservation, pageSpeedKey?: string, cruxKey?: string, check?: () => void,
+  request = fetch): Promise<Vitals> {
+  const vitals = await fetchVitals(page.url, pageSpeedKey, cruxKey, check, request)
   const field = vitals.field
   if (field) {
     for (const [key, value, good, fix] of [

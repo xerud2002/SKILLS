@@ -4,6 +4,7 @@ import { Activity, ArrowRight, BarChart3, Gauge, Plus, RefreshCw, Sparkles } fro
 import type { LucideIcon } from 'lucide-react'
 import { analyticsScope, bingCallbackPath, businessScope, googleCallbackPath, googleSource, pendingRun, searchScope } from './contracts.ts'
 import type { Audit, Providers, Site, Workspace } from './contracts.ts'
+import { DailyReports } from './DailyReports.tsx'
 import { base, dateLabel, DownloadFile, errorMessage, go, Message, post, useRemote } from './ui.tsx'
 
 type Guide = {
@@ -55,7 +56,7 @@ function setupGuide(providers: Providers) {
 const status = (configured: boolean | null) =>
   configured === null ? 'Disabled here' : configured ? 'Settings found' : 'Not configured'
 
-const measurements = 'Only selected speed services receive the starting URL. Google quotas apply. No data is refreshed automatically.'
+const measurements = 'Only selected speed services receive the starting URL. Google quotas apply. Audit results remain dated snapshots.'
 const cloud = 'https://console.cloud.google.com'
 const searchConsole = 'https://search.google.com/search-console'
 const analytics = 'https://analytics.google.com/'
@@ -65,6 +66,7 @@ const apiAccess = 'https://app.dataforseo.com/api-access'
 const spending = 'https://app.dataforseo.com/api-settings'
 const googleAPIs = [
   ['Search Console & URL Inspection', 'searchconsole.googleapis.com'], ['Google Analytics Data', 'analyticsdata.googleapis.com'],
+  ['Analytics Admin (optional GA4 discovery)', 'analyticsadmin.googleapis.com'],
   ['PageSpeed Insights', 'pagespeedonline.googleapis.com'], ['Chrome UX Report', 'chromeuxreport.googleapis.com'],
 ] as const
 const sources = [
@@ -96,7 +98,7 @@ function checklist(services: ReturnType<typeof setupGuide>, command: string) {
     `Bing Webmaster Tools: ${bing} > Settings > API Access > OAuth Client. Verify the root site. Redirect URI: ${location.origin + bingCallbackPath}. Server settings: SITEFOLD_BING_CLIENT_ID and SITEFOLD_BING_CLIENT_SECRET. Scope: webmaster.read.`,
     'Optional Firebase: ask the server operator to bind a dedicated read-only aggregate dataset via SITEFOLD_FIREBASE_CONFIG. Never provide an admin key or customer records.',
     `Optional DataForSEO: set a daily spend limit (UTC) in ${spending}. Get API Login and API Password from ${apiAccess}, not the account password. Use the separate DataForSEO setup in Connections or SITEFOLD_DATAFORSEO_CONFIG. SEO intelligence > Preview cost is local. Confirm only one paid report at a time.`,
-    'Use the blank counts template for approved independent summaries. Business Profile files are preview-only. Each OAuth read is one-time. Removing settings does not erase saved reports.',
+    'Business Profile files are preview-only. Manual OAuth reads are one-time. Daily OAuth requires SITEFOLD_SYNC_KEY_FILE and separate owner approval. Removing settings does not erase saved reports.',
     'Index history > New index report: review the URLs and quota, authorize a baseline, then repeat the same selection later. Unobserved pages are not deindexed. Review intent and the latest audit before changing source.',
     'Run an audit before Search Console > Also compare traffic. Review the matched pages in Site review > Fix queue. Use Review source to prepare a patch, review it on staging and retest after an approved change.',
   ].join('\n\n')
@@ -153,7 +155,8 @@ function WebsiteSources({ team, site, start, providers }: {
         </div>
       </div>
       {sources.map(([kind, title, description]) => {
-        const saved = team.evidence.find(e => e.siteId === site.id && e.kind === kind && e.source === googleSource)
+        const saved = team.evidence.find(e => e.siteId === site.id && ((e.kind === kind && e.source === googleSource) ||
+          (kind === 'analytics' && e.kind === 'traffic' && e.source === 'GA4 acquisition / daily')))
         return <div className="feed" key={kind}>
           <h3>{title}</h3>
           <p>{description}</p>
@@ -320,6 +323,7 @@ export function Connections({ team, providers, start, reload, refresh, refreshin
         {team.role !== 'viewer' && (active.length ?
           <details className="reading-note"><summary>Add another website</summary><WebsiteForm team={team} refresh={refresh}/></details> :
           <WebsiteForm team={team} refresh={refresh}/>)}
+        {site && owner && <DailyReports key={site.id} team={team} site={site} refresh={refresh}/>}
         {site && <WebsiteSources team={team} site={site} providers={providers} start={start}/>}
         {!site && !refreshing && siteId !== undefined && <Message text="Website not active. Select another website."/>}
         {!active.length && team.role === 'viewer' && <p>Ask an owner or editor to save a website first.</p>}

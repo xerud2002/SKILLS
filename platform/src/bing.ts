@@ -5,11 +5,11 @@ import { pendingGrants, providerJson, trafficRead } from './providers.ts'
 import { aggregateWindow, checkTrafficEnd, windowsFor } from './traffic.ts'
 import type { Dates, Period, TrafficReport, TrafficWindow } from './traffic.ts'
 
-const authorize = 'https://www.bing.com/webmasters/oauth/'
-const scope = 'webmaster.read'
+export const bingOAuth = 'https://www.bing.com/webmasters/oauth/'
+export const bingScope = 'webmaster.read'
 const token = z.object({
   access_token: z.string().min(1).max(16384), token_type: z.string().toLowerCase().pipe(z.literal('bearer')),
-  scope: z.string().toLowerCase().pipe(z.literal(scope)).optional(),
+  scope: z.string().toLowerCase().pipe(z.literal(bingScope)).optional(),
 })
 const traffic = z.object({ d: z.array(z.object({
   Date: z.string().max(48), Clicks: z.int().nonnegative(), Impressions: z.int().nonnegative(),
@@ -61,6 +61,22 @@ export function bingReport(data: unknown, host: string, options: Period): Traffi
 
 type Flow = { teamId: number; siteId: number; site: URL; options: Period }
 
+export async function readBing(site: URL, options: Period, access: string, request: typeof fetch) {
+  const url = new URL('https://www.bing.com/webmaster/api.svc/json/GetRankAndTrafficStats')
+  url.searchParams.set('siteUrl', site.origin + '/')
+  const result = await request(url.href, {
+    method: 'GET', headers: { Authorization: `Bearer ${access}`, Accept: 'application/json' },
+    redirect: 'error', signal: AbortSignal.timeout(30_000),
+  })
+  return bingReport(await providerJson(result, 'Bing Webmaster Tools', 2 * 1024 * 1024), site.hostname, options)
+}
+
+export function bingAuthorization(id: string, redirect: string, state: string) {
+  return bingOAuth + 'authorize?' + new URLSearchParams({
+    response_type: 'code', client_id: id, redirect_uri: redirect, scope: bingScope, state,
+  })
+}
+
 export function bingConnector(origin: string, env: NodeJS.ProcessEnv, request: typeof fetch) {
   const pending = pendingGrants<Flow>()
   const id = env.SITEFOLD_BING_CLIENT_ID, secret = env.SITEFOLD_BING_CLIENT_SECRET
@@ -72,14 +88,12 @@ export function bingConnector(origin: string, env: NodeJS.ProcessEnv, request: t
       const options = z.strictObject(trafficRead).parse(body)
       checkTrafficEnd(options.end)
       const state = pending.issue(session, { teamId, siteId, site, options })
-      return authorize + 'authorize?' + new URLSearchParams({
-        response_type: 'code', client_id: id, redirect_uri: redirect, scope, state,
-      })
+      return bingAuthorization(id, redirect, state)
     },
     take: pending.take,
     async finish(flow: Flow, code: string, checkOwner: () => void) {
       if (!id || !secret) throw new UserError('Bing OAuth settings unavailable.', 409)
-      const response = await request(authorize + 'token', {
+      const response = await request(bingOAuth + 'token', {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(30_000),
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({
@@ -89,13 +103,7 @@ export function bingConnector(origin: string, env: NodeJS.ProcessEnv, request: t
       const grant = token.safeParse(await providerJson(response, 'Bing authorization', 65536))
       if (!grant.success) throw new UserError('Bing did not confirm the requested read access.')
       checkOwner()
-      const url = new URL('https://www.bing.com/webmaster/api.svc/json/GetRankAndTrafficStats')
-      url.searchParams.set('siteUrl', flow.site.origin + '/')
-      const result = await request(url.href, {
-        method: 'GET', headers: { Authorization: `Bearer ${grant.data.access_token}`, Accept: 'application/json' },
-        redirect: 'error', signal: AbortSignal.timeout(30_000),
-      })
-      return bingReport(await providerJson(result, 'Bing Webmaster Tools', 2 * 1024 * 1024), flow.site.hostname, flow.options)
+      return readBing(flow.site, flow.options, grant.data.access_token, request)
     },
   }
 }

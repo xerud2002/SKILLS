@@ -8,6 +8,13 @@ export const inspectionLimit = 2_000
 export const searchScope = 'https://www.googleapis.com/auth/webmasters.readonly'
 export const analyticsScope = 'https://www.googleapis.com/auth/analytics.readonly'
 export const businessScope = 'https://www.googleapis.com/auth/business.manage'
+export const dailySources = ['search', 'ga4', 'bing', 'pageSpeed', 'crux', 'firestore', 'realtime'] as const
+export type DailySource = typeof dailySources[number]
+export type DailyStatus = {
+  source: DailySource; available: boolean; nextRun: string | null; lastRun: string | null
+  running: boolean; error: string | null; summary: string | null; evidenceId: number | null; indexId: number | null
+  target: string | null; inspections: number
+}
 export function offsetDay(date: string, count: number) {
   const day = new Date(date)
   day.setUTCDate(day.getUTCDate() + count)

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { generateKeyPairSync, randomUUID } from 'node:crypto'
+import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -13,7 +13,8 @@ import { chromium } from 'playwright-core'
 import type { Page } from 'playwright-core'
 import { createApp } from '../src/api.ts'
 import { auditWebsite } from '../src/audit.ts'
-import { analyticsScope, businessScope, inspectionLimit, searchScope } from '../src/contracts.ts'
+import { analyticsScope, businessScope, inspectionLimit, latestGoogleEnd, offsetDay, searchScope } from '../src/contracts.ts'
+import type { DailyStatus } from '../src/contracts.ts'
 import type { IndexCapture, IndexReading, IndexSample } from '../src/contracts.ts'
 import type { ProfileReader } from '../src/googleSettings.ts'
 import { compareIndex, indexTimeline } from '../src/indexHistory.ts'
@@ -619,6 +620,188 @@ test('inspection and GA4 use separate read-only scopes, validate replies and min
 const reportingSite = 'https://site.example.org/shop/'
 const currentPeriod = { days: 7, end: '2024-03-03', authorized: true, compare: true }
 const googleEnv = { SITEFOLD_GOOGLE_CLIENT_ID: 'test-client', SITEFOLD_GOOGLE_CLIENT_SECRET: 'test-only' }
+
+async function dailyEnv(t: TestContext) {
+  const folder = await mkdtemp(resolve(tmpdir(), 'sitefold-daily-'))
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  const key = resolve(folder, 'key.json')
+  await writeFile(key, JSON.stringify(randomBytes(32).toString('hex')), { mode: 0o600 })
+  return { ...googleEnv, SITEFOLD_SYNC_KEY_FILE: key, SITEFOLD_BING_CLIENT_ID: 'fixture', SITEFOLD_BING_CLIENT_SECRET: 'fixture' }
+}
+
+test('daily search is opt-in, owner-only, persists after sign-out, rotates grants and compares confirmed indexing', async t => {
+  const env = await dailyEnv(t)
+  const endpoint = 'workspaces/1/sites/1/daily'
+  const property = 'sc-domain:example.org'
+  const approval = { source: 'search', target: property, inspections: 10, authorized: true }
+  const first = randomUUID(), second = randomUUID()
+  let grants = 0, inspections = 0, searches = 0
+  const { signup, request, store, runtime } = await local(t, env, async (input, options) => {
+    const url = String(input)
+    assert.equal(options?.redirect, 'error')
+    if (url === 'https://oauth2.googleapis.com/token') {
+      const form = new URLSearchParams(String(options?.body))
+      if (form.get('code')) {
+        assert.ok(form.get('code_verifier'))
+        return Response.json({ access_token: 'initial', refresh_token: first, scope: searchScope })
+      }
+      assert.equal(form.get('refresh_token'), grants ? second : first)
+      grants++
+      return Response.json({ access_token: 'once', refresh_token: second, token_type: 'Bearer', scope: searchScope })
+    }
+    assert.equal(new Headers(options?.headers).get('authorization'), 'Bearer once')
+    if (url.endsWith('/searchAnalytics/query')) {
+      searches++
+      if (grants === 2) return Response.json({ responseAggregationType: 'byPage', rows: [] })
+      return Response.json({ responseAggregationType: 'byPage', rows: [{ keys: [exampleUrl], clicks: 20 - searches, impressions: 40 }] })
+    }
+    if (url.endsWith('index:inspect')) {
+      inspections++
+      assert.equal(JSON.parse(String(options?.body)).inspectionUrl, exampleUrl)
+      return Response.json({ inspectionResult: { indexStatusResult: { verdict: grants === 1 ? 'PASS' : 'NEUTRAL' } } })
+    }
+    assert.equal(url, 'https://www.googleapis.com/webmasters/v3/sites/' + encodeURIComponent(property))
+    return Response.json({ siteUrl: property, permissionLevel: 'siteOwner' })
+  })
+  const owner = await signup('owner'), editor = await signup('editor')
+  store.settings(1, 'Studio', 'Studio', '')
+  store.setMember(1, 'Studio', 'editor', 'editor')
+  store.complete(store.reserve(1, exampleUrl, 1, false).id, await fixtureAudit(exampleUrl, 1))
+  runtime.tick()
+  await runtime.idle()
+  assert.equal(grants, 0)
+  for (const body of [undefined, approval]) assert.equal((await request(endpoint, editor, body)).status, 403)
+  for (const invalid of [{ authorized: false }, { inspections: 2001 }, { target: 'sc-domain:other.org' },
+    { source: 'business' }, { source: 'seo' }, { source: 'ga4' }, { url: peerUrl }]) {
+    assert.equal((await request(endpoint, owner, { ...approval, ...invalid })).status, 400)
+  }
+  const sign = new URL((await (await request(endpoint, owner, approval)).json()).url)
+  assert.equal(sign.searchParams.get('access_type'), 'offline')
+  assert.equal(sign.searchParams.get('scope'), searchScope)
+  const callback = `google/callback?state=${sign.searchParams.get('state')}&code=offline`
+  assert.match((await request(callback, editor)).headers.get('location')!, /expired/)
+  assert.equal((await request(callback, owner)).headers.get('location'), '/#1/connections/1')
+  assert.match((await request(callback, owner)).headers.get('location')!, /expired/)
+  await runtime.idle()
+  const state = await (await request(endpoint, owner)).json() as DailyStatus[]
+  assert.equal(state[0]?.error, null)
+  assert.match(state[0]?.summary ?? '', /clicuri pierdute/)
+  assert.equal(state[0]?.indexId, 1)
+  assert.equal((await request(endpoint, owner, approval)).status, 409)
+  const saved = store.db.prepare('SELECT * FROM daily_sources').get()!
+  const file = resolve(env.SITEFOLD_SYNC_KEY_FILE, '..', `${saved.grantId}.json`)
+  for (const data of [JSON.stringify(saved), JSON.stringify(state), await readFile(file, 'utf8')]) {
+    assert.ok(!data.includes(first) && !data.includes(second))
+  }
+  assert.equal((await request('logout', owner, {})).status, 200)
+  runtime.tick()
+  await runtime.idle()
+  assert.equal(grants, 1)
+  store.db.prepare('UPDATE daily_sources SET nextRun=? WHERE siteId=1').run('2020-01-01')
+  runtime.tick()
+  runtime.tick()
+  await runtime.idle()
+  assert.deepEqual([grants, inspections], [2, 2])
+  const updated = store.db.prepare('SELECT * FROM daily_sources').get()!
+  assert.match(String(updated.summary), /pierderi de indexare/)
+  assert.match(String(updated.error), /empty or incompatible/)
+  assert.equal(updated.evidenceId, null)
+  assert.equal(store.dashboard(1, 1).evidence.length, 1)
+  assert.equal((await request(endpoint + '/stop', editor, { source: 'search' })).status, 403)
+  store.archive(1, 1)
+  store.addSite(1, exampleUrl)
+  assert.equal(store.db.prepare('SELECT 1 FROM daily_sources').get(), undefined)
+})
+
+test('daily GA4 accepts only a unique exact stream, Bing reads only the saved root and disconnect discards in-flight data', async t => {
+  const env = await dailyEnv(t)
+  let ambiguous = true, analytics = 0, bingReads = 0
+  let release!: () => void, started!: () => void
+  const wait = new Promise<void>(resolve => { release = resolve })
+  const busy = new Promise<void>(resolve => { started = resolve })
+  const { request, signup, store, runtime } = await local(t, env, async (input, options) => {
+    const url = new URL(String(input))
+    if (url.pathname.endsWith('/token')) {
+      const fields = new URLSearchParams(String(options?.body))
+      const scope = url.hostname === 'www.bing.com' ? 'webmaster.read' : analyticsScope
+      return Response.json({ access_token: 'short', token_type: 'bearer', scope,
+        ...(fields.get('code') && { refresh_token: randomUUID() }) })
+    }
+    if (url.pathname.endsWith('/accountSummaries')) return Response.json({
+      accountSummaries: [{ propertySummaries: [{ property: 'properties/11' }, { property: 'properties/22' }] }],
+    })
+    if (url.pathname.endsWith('/dataStreams')) return Response.json({ dataStreams: [{ webStreamData: {
+      defaultUri: ambiguous || url.pathname.includes('/22/') ? reportingSite : 'https://other.example.org/',
+    } }] })
+    if (url.hostname === 'www.bing.com') {
+      assert.equal(url.searchParams.get('siteUrl'), new URL(reportingSite).origin + '/')
+      bingReads++
+      started()
+      await wait
+      return Response.json({ d: [{ Date: `${latestGoogleEnd()}T00:00:00Z`, Clicks: 3, Impressions: 25 }] })
+    }
+    assert.equal(url.pathname, '/v1beta/properties/22:batchRunReports')
+    const reply = acquisitionReply(analytics++ === 1)
+    reply.reports[3]!.rows[0]!.dimensionValues[1]!.value = offsetDay(latestGoogleEnd(), analytics === 1 ? 0 : -7).replaceAll('-', '')
+    return Response.json(reply)
+  })
+  const owner = await signup('owner')
+  store.addSite(1, reportingSite)
+  const path = 'workspaces/1/sites/1/daily'
+  async function connect(source: string) {
+    const auth = new URL((await (await request(path, owner, { source, authorized: true })).json()).url)
+    const callback = `${source === 'ga4' ? 'google' : 'bing'}/callback?state=${auth.searchParams.get('state')}&code=offline`
+    return decodeURIComponent((await request(callback, owner)).headers.get('location')!)
+  }
+  assert.match(await connect('ga4'), /ID-ul numeric GA4/)
+  assert.equal(analytics, 0)
+  ambiguous = false
+  assert.equal(await connect('ga4'), '/#1/connections/1')
+  await runtime.idle()
+  assert.equal(analytics, 2)
+  assert.equal(store.dashboard(1, 1).evidence[0]?.kind, 'traffic')
+  assert.equal(await connect('bing'), '/#1/connections/1')
+  await busy
+  try {
+    assert.equal((await request(path + '/stop', owner, { source: 'bing' })).status, 200)
+  } finally { release() }
+  await runtime.idle()
+  assert.equal(bingReads, 1)
+  assert.equal(store.dashboard(1, 1).evidence.length, 1)
+  assert.equal((await request('workspaces/1/sites/1/archive', owner, {})).status, 200)
+  assert.equal(store.db.prepare('SELECT 1 FROM daily_sources').get(), undefined)
+})
+
+test('mobile owner opts into daily speed checks separately, sees real gaps and can stop them', async t => {
+  let reads = 0
+  const { origin, signup, store } = await local(t, { SITEFOLD_CRUX_API_KEY: 'fixture' }, async input => {
+    assert.equal(new URL(String(input)).hostname, 'chromeuxreport.googleapis.com')
+    reads++
+    return new Response(null, { status: 404 })
+  })
+  const owner = await signup('daily-owner')
+  store.addSite(1, reportingSite)
+  const browser = await chromium.launch({ channel: 'chrome' })
+  try {
+    const page = await browser.newPage({ viewport: { width: 320, height: 800 } })
+    const errors: string[] = []
+    await offlineOAuth(page, origin, errors, owner)
+    await page.goto(origin + '/#1/connections/1')
+    await page.getByText('Nicio sursă activă.').waitFor()
+    const picker = page.getByRole('combobox', { name: 'Sursa de date' })
+    await picker.selectOption('crux')
+    assert.equal(reads, 0)
+    await page.getByLabel(/Autorizez citirea zilnică/).check()
+    await page.getByRole('button', { name: 'Activează colectarea zilnică' }).click()
+    await page.getByText('CrUX: no public field record for this URL.', { exact: true }).waitFor()
+    assert.equal(reads, 1)
+    assert.equal(store.dashboard(1, 1).evidence.length, 0)
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    await page.getByRole('button', { name: 'Oprește colectarea zilnică' }).click()
+    await page.getByText('Nicio sursă activă.').waitFor()
+    assert.deepEqual(errors, [])
+  } finally { await browser.close() }
+})
 
 const seoKeys = { login: 'fixture-login', password: 'fixture-password', maxCostUsd: .018 }
 const seoPath = 'workspaces/1/sites/1/dataforseo'

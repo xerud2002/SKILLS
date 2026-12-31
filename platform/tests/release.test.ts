@@ -302,6 +302,8 @@ test('SQLite backup and recovery preserve history, reject overwrites and leave s
     store.reviewAlert(1, store.alerts(1)[0]!.id)
     store.changeFix(1, 1, { runId: job.id, code: 'title', stage: 'In progress', revision: 0 })
     store.schedule(1, 1, 'weekly')
+    store.db.prepare(`INSERT INTO daily_sources(siteId,ownerId,source,grantId,inspections,nextRun)
+      VALUES(1,1,'crux',?,0,?)`).run(randomUUID(), new Date().toISOString())
     store.reserve(1, peerUrl, 5, false)
     const url = 'https://site.example.org/'
     const history = store.beginIndex(1, store.addSite(1, url), url, null, [url, url + 'next'])
@@ -327,6 +329,8 @@ test('SQLite backup and recovery preserve history, reject overwrites and leave s
     assert.equal(restored.session(token), null)
     assert.equal(restored.site(1, 1).schedule, 'off')
     assert.equal(restored.site(1, 1).nextRun, null)
+    assert.equal(restored.db.prepare('SELECT 1 FROM daily_sources WHERE nextRun IS NOT NULL OR grantId IS NOT NULL').get(), undefined)
+    assert.ok(source.db.prepare('SELECT 1 FROM daily_sources WHERE nextRun IS NOT NULL AND grantId IS NOT NULL').get())
     assert.equal(restored.dashboard(1, 1).runs[0]?.state, 'failed')
     assert.equal(restored.report(1, 1).pages.length, 5)
     assert.ok(restored.alerts(1)[0]?.reviewed)

@@ -113,6 +113,12 @@ export class Store {
       -- Keep legacy practice projects intact but out of reports, quotas and scheduling.
       CREATE TEMP VIEW workspace_sites AS SELECT * FROM sites
         WHERE url NOT IN ('https://example.test/', 'https://harbor.test/', 'https://atlas.test/');
+      CREATE TABLE IF NOT EXISTS daily_sources (
+        siteId INTEGER NOT NULL REFERENCES sites, source TEXT NOT NULL, ownerId INTEGER NOT NULL REFERENCES accounts,
+        grantId TEXT UNIQUE, target TEXT, inspections INTEGER NOT NULL, cursor INTEGER NOT NULL DEFAULT 0,
+        nextRun TEXT, lastRun TEXT, error TEXT, summary TEXT, evidenceId INTEGER, indexId INTEGER,
+        PRIMARY KEY(siteId,source)
+      );
       CREATE TABLE IF NOT EXISTS runs (
         id INTEGER PRIMARY KEY, siteId INTEGER NOT NULL REFERENCES sites, created TEXT NOT NULL, source TEXT NOT NULL,
         state TEXT NOT NULL, progress TEXT NOT NULL, pages INTEGER, findings INTEGER, high INTEGER, report TEXT
@@ -333,8 +339,11 @@ export class Store {
   archive(teamId: number, siteId: number) {
     this.site(teamId, siteId)
     if (this.busy(siteId)) throw new UserError('Wait for the active run before archiving.', 409)
-    this.db.prepare("UPDATE sites SET archived=1,schedule='off',nextRun=NULL,scheduleError=NULL WHERE teamId=? AND id=?")
-      .run(teamId, siteId)
+    this.transaction(() => {
+      this.db.prepare('DELETE FROM daily_sources WHERE siteId=?').run(siteId)
+      this.db.prepare("UPDATE sites SET archived=1,schedule='off',nextRun=NULL,scheduleError=NULL WHERE teamId=? AND id=?")
+        .run(teamId, siteId)
+    })
   }
 
   private checkLimit(teamId: number, limitPages: number) {

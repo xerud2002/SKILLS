@@ -303,7 +303,7 @@ export function Settings({ team, refresh, providers }: Omit<WorkProps, 'start'> 
       <div className="section-head"><h2>Optional connections</h2>
         <a className="link" href={`#${team.id}/connections`}>Setup guide <ArrowRight/></a>
       </div>
-      <p className="muted">Configure providers on the server, never in a report. Settings do not verify access. Authorize each read separately in Connections.</p>
+      <p className="muted">Configure providers on the server, never in a report. Settings do not verify access. Authorize one-time reads or daily sources in Connections.</p>
       <dl className="readings">
         <dt>Google OAuth (Search Console, URL Inspection, GA4, optional Business Profile)</dt><dd>{providers.search ? 'Settings found' : 'Not configured'}</dd>
         {team.trafficSetup && <>

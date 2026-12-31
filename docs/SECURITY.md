@@ -85,12 +85,33 @@ auto-approval to make a prompt work.
   from workspace queries, exports, quotas, alerts and scheduled checks.
 - Only owners can opt into provider reads for sites they may share. Google
   receives the selected property, scope, filters, dates or public URL and
-  controls its logs, retention and quotas. Each OAuth action uses one
+  controls its logs, retention and quotas. Each manual OAuth action uses one
   session-bound, short-lived grant. Search Console and GA4 request only
   read scopes. See the separate Business Profile exception below. No
-  account, authorization code, access or refresh token is saved. A property check alone saves no
-  data report. No background Google refresh, indexing submission, billing,
+  account, authorization code, access or refresh token is saved by manual reads. A property check alone saves no
+  data report. No implicit Google refresh, indexing submission, billing,
   deployment, tracking script or website change is authorized.
+- **Daily reporting (opt-in, 2026-12-31):** only the owner may authorize
+  a named source on one active project, including sharing dated summaries
+  and the same minimized evidence with the workspace. The purpose is to
+  compare consecutive weeks and prioritize follow-up checks, not to make
+  automatic changes. The owner must approve disclosure, quota and retention
+  for each source before activation. No inherited permission from a manual
+  read, website schedule or another site. Signing out does not cancel a
+  daily grant. Stop it in Connections; revoke access at the provider too.
+  In-flight calls can consume quota. Historical reports remain until the
+  database and backups are retired. Restores disable daily jobs.
+  Google and Microsoft receive scoped reads as below. Optional GA4 discovery
+  reads account and web stream metadata only during setup, selecting one
+  exact hostname match without retaining unrelated metadata. PageSpeed may
+  fetch resources; CrUX gets the starting URL. Firebase is limited to bound
+  aggregate windows and can incur read costs. No Business Profile, paid SEO,
+  indexing submission, external AI, write access or raw database collection.
+  Only daily OAuth allows a refresh grant. Store it encrypted and bound to
+  the project, owner, source, scope and client outside the checkout, logs,
+  SQLite and backups. Restrict both key and encrypted files to the service
+  identity; encryption cannot protect against compromise of that identity.
+  Never reuse a grant after recovery. Reconfirm access and retention first.
 - Search Console comparisons request by-page traffic for the site's origin.
   Save aggregate counts and, for exact URL matches in both windows, counts
   linked by audit ID and record number, not Google's page keys or queries.
@@ -103,7 +124,8 @@ auto-approval to make a prompt work.
   The one-time batch can continue after leaving the page; stop it in Index
   history. Signing out ends the batch; an in-flight response cannot be
   saved as a successful result after loss of access. An interrupted request
-  may still use quota. No automatic retry, scheduled inspection or persisted grant.
+  may still use quota. This action grants no retries or scheduled inspections.
+  Daily checks require separate approval of the changing audit sample and cap.
   Workspace members can read the exact verified property, website and audit
   reference, selected URLs (including skipped ones), observation and crawl
   times, failures, index signals and canonical choices within the sample.
@@ -138,11 +160,11 @@ auto-approval to make a prompt work.
   Never import Business Profile API output as a local history file.
   Check [Google's access and storage policy](https://developers.google.com/my-business/content/policies)
   again before any use for clients.
-- **Bing Webmaster Tools** uses a separate one-time `webmaster.read` grant.
+- **Bing Webmaster Tools** uses a separate `webmaster.read` grant.
   Microsoft receives the selected root site and controls API logs and
   quotas. The site traffic endpoint may return more dates than requested;
   keep only the selected daily clicks and impressions. No keyword, URL
-  submission, account-wide API key or refresh token. Do not treat Bing
+  submission, account-wide API key or manual refresh token. Do not treat Bing
   totals as Yahoo-only or AI-only measurements.
 - [**DataForSEO**](../platform/README.md#seo-intelligence) is a separate,
   optional source of market estimates, search observations and link or AI
@@ -189,7 +211,8 @@ auto-approval to make a prompt work.
 - **Firebase databases** are off by default. A server operator, not a
   browser, binds an exact database instance, workspace, project URL and
   site ID to a dedicated reporting dataset and service identity. The owner
-  must authorize each read and its possible cost. Google receives the
+  must authorize each manual read or an explicit daily schedule, including
+  possible costs. Stop the schedule before changing bindings. Google receives the
   service identity, reporting project, fixed aggregate document or node
   and dates. Use a separate aggregate-only project and grant only reads.
   Service accounts use IAM rather than end-user Security Rules; scope names

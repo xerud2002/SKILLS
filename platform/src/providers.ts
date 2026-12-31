@@ -27,6 +27,9 @@ export function pendingGrants<T extends { teamId: number }>() {
   const pending = new Map<string, { state: string; expires: number; flow: T }>()
   return {
     discard(session: string) { pending.delete(session) },
+    matches(session: string, state: unknown) {
+      return typeof state === 'string' && pending.get(session)?.state === state
+    },
     reset(teamId: number) {
       for (const [key, entry] of pending) if (entry.flow.teamId === teamId) pending.delete(key)
     },

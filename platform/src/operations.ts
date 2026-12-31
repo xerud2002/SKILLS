@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { backup, DatabaseSync } from 'node:sqlite'
+import { syncKey } from './dailyAccess.ts'
 import { dataForSeoBindings } from './dataforseo.ts'
 import { UserError } from './errors.ts'
 import { firebaseBindings } from './firebase.ts'
@@ -47,6 +48,8 @@ async function snapshot(source: string, destination: string, restore: boolean) {
         copy.exec(`BEGIN IMMEDIATE;
           UPDATE sessions SET expires=0 WHERE expires>0;
           UPDATE sites SET schedule='off', nextRun=NULL, scheduleError=NULL WHERE schedule!='off' OR nextRun IS NOT NULL;
+          ${copy.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='daily_sources'").get() ?
+            'UPDATE daily_sources SET nextRun=NULL,grantId=NULL WHERE nextRun IS NOT NULL;' : ''}
           UPDATE runs SET state='failed', progress='Interrupted before recovery. Start a new run.'
             WHERE state IN ('running','queued','pausing','paused','cancelling');
           ${copy.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='crawl_jobs'").get() ?
@@ -63,6 +66,7 @@ async function snapshot(source: string, destination: string, restore: boolean) {
 
 async function preflight() {
   const config = settings()
+  syncKey(process.env)
   firebaseBindings(process.env)
   dataForSeoBindings(process.env)
   const [{ exampleEvidence, exampleUrl, fixtureAudit }, { pdf }, { Store }] = await Promise.all([

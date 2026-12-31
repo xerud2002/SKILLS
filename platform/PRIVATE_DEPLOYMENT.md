@@ -148,7 +148,14 @@ are not. Keep clients for local and hosted use separate.
   and `https://audit.example.test/api/bing/callback`. The owner's browser
   must reach the proxy privately on return. Do not expose callbacks publicly
   or drop session checks. Verify the provider accepts the intended origin.
-- Search Console and GA4 use read-only scopes. Leave Business Profile off
+- Search Console and GA4 use read-only scopes. For [daily reporting](README.md#daily-provider-reports)
+  use a dedicated private key directory for `SITEFOLD_SYNC_KEY_FILE` within
+  the service's writable storage, outside the release and SQLite snapshots.
+  Do not copy grants to staging. Keep all schedules off until the project
+  owner authorizes each source. Before rollback, stop daily sources and
+  revoke grants if necessary; older binaries ignore the additive
+  `daily_sources` table but do not cancel existing approvals.
+  Leave Business Profile off
   unless access, the management scope, temporary display and provider
   policies are approved. Do not capture these previews in logs or backups.
 - For [Firebase](README.md#firebase-databases), review each binding against

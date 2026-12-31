@@ -8,6 +8,7 @@ import { bingConnector } from './bing.ts'
 import { CrawlInterrupted } from './crawl.ts'
 import { assistantModes, bingCallbackPath, googleCallbackPath, googleSource } from './contracts.ts'
 import type { AssistantFocus, Audit, InspectionResult, Role, Run, Session } from './contracts.ts'
+import { dailyReporting } from './daily.ts'
 import { dataForSeoBindings, planSeo, readSeo } from './dataforseo.ts'
 import type { DataForSeoSettings } from './dataforseo.ts'
 import { messageOf, UserError } from './errors.ts'
@@ -120,8 +121,7 @@ export function createApp(store: Store, origin: string, env: NodeJS.ProcessEnv =
     if (indexStorageError) throw new UserError(indexStorageError, 503)
     if (authorizingInspection || indexing) throw new UserError('An inspection is already running. Wait for it to finish.', 409)
   }
-  async function collectIndex(batch: Batch, teamId: number, session: string, job: NonNullable<typeof indexing>) {
-    const verifyOwner = ownerCheck(session, teamId, job.siteId)
+  async function collectIndex(batch: Pick<Batch, 'urls' | 'inspect'>, verifyOwner: () => void, job: NonNullable<typeof indexing>) {
     const deadline = Date.now() + 45 * 60_000
     try {
       for (let record = 1; record <= batch.urls.length; record++) {
@@ -149,6 +149,16 @@ export function createApp(store: Store, origin: string, env: NodeJS.ProcessEnv =
       store.finishIndex(job.reportId, job.stop)
     }
   }
+  const daily = dailyReporting(store, origin, env, serverKeys, instance, request, bindings, async (c, runId, urls, inspect, check) => {
+    checkInspectionSlot()
+    check()
+    if (!c.target) throw new UserError('Missing Search Console property.')
+    const { reportId } = store.beginIndex(c.teamId, c.siteId, c.target, runId, urls)
+    const job: NonNullable<typeof indexing> = { reportId, siteId: c.siteId, stop: null }
+    indexing = job
+    await collectIndex({ urls, inspect }, check, job)
+    return { id: reportId, stopped: job.stop }
+  })
   let worker = Promise.resolve()
   const waiting = new Map<number, { resume: boolean }>()
   function enqueue(runId: number, resume = false, keys?: GoogleSettings) {
@@ -226,6 +236,7 @@ export function createApp(store: Store, origin: string, env: NodeJS.ProcessEnv =
     const signed = await store.authenticate(create, name, password)
     const previous = store.session(token(req))
     if (previous) {
+      daily.discard(previous.key)
       quotes.discard(previous.key)
       previews.delete(previous.key)
       store.logout(previous.key)
@@ -236,6 +247,7 @@ export function createApp(store: Store, origin: string, env: NodeJS.ProcessEnv =
   app.post('/api/logout', (req, res) => {
     const user = store.session(token(req))
     if (user) {
+      daily.discard(user.key)
       quotes.discard(user.key)
       previews.delete(user.key)
       store.logout(user.key)
@@ -346,8 +358,8 @@ export function createApp(store: Store, origin: string, env: NodeJS.ProcessEnv =
     res.json({ saved: true })
   })
   app.post(`${project}/archive`, (req, res) => {
-    const team = access(req, 'owner')
-    store.archive(team.id, param.parse(req.params.siteId))
+    const { team, site } = reportingSite(req)
+    daily.archive(team.id, site)
     quotes.reset(team.id)
     res.json({ archived: true })
   })
@@ -459,6 +471,35 @@ export function createApp(store: Store, origin: string, env: NodeJS.ProcessEnv =
     checkOwner()
     res.status(201).json({ id: saveTraffic(team.id, site.id, report, 'Firebase API') })
   })
+  app.get(`${project}/daily`, (req, res) => {
+    const { team, site } = reportingSite(req)
+    res.json(daily.status(team.id, site))
+  })
+  app.post(`${project}/daily`, async (req, res) => {
+    const { team, site } = reportingSite(req)
+    res.json(await daily.start(signedIn(req), team.id, site, req.body))
+  })
+  app.post(`${project}/daily/stop`, (req, res) => {
+    const { team, site } = reportingSite(req)
+    daily.stop(team.id, site, req.body)
+    res.json({ stopped: true })
+  })
+  app.get([googleCallbackPath, bingCallbackPath], async (req, res, next) => {
+    const session = token(req)
+    const user = store.session(session)
+    if (!user || !daily.matches(user.key, req.query.state)) return next()
+    try {
+      const destination = await daily.finish(user.key, req.query.state, req.query.error ? null : req.query.code,
+        req.path === bingCallbackPath, c => {
+          ownerCheck(session, c.teamId, c.siteId)()
+          if (user.id !== c.ownerId || store.site(c.teamId, c.siteId).url !== c.url) throw new UserError('Website changed.', 409)
+        })
+      res.redirect(303, destination)
+    } catch (error) {
+      const message = messageOf(error, 'Autorizarea zilnică a eșuat. Verifică accesul la furnizor.')
+      res.redirect(303, `/#error/${encodeURIComponent(message)}`)
+    }
+  })
   app.post(`${project}/bing`, (req, res) => {
     const { team, site } = reportingSite(req)
     res.json({ url: bing.start(signedIn(req).key, team.id, site.id, new URL(site.url), req.body) })
@@ -557,7 +598,7 @@ export function createApp(store: Store, origin: string, env: NodeJS.ProcessEnv =
         checkInspectionSlot()
         const { reportId } = store.beginIndex(flow.teamId, flow.siteId, data.property, data.runId, data.urls)
         indexing = { reportId, siteId: flow.siteId, stop: null }
-        indexWorker = collectIndex(data, flow.teamId, token(req), indexing).catch(error => {
+        indexWorker = collectIndex(data, checkOwner, indexing).catch(error => {
           indexStorageError = messageOf(error, 'Could not finalize the inspection. Check local storage and restart Sitefold before another Google read.')
         })
         res.redirect(303, `/#${flow.teamId}/indexing/${flow.siteId}/${reportId}`)
@@ -595,11 +636,15 @@ export function createApp(store: Store, origin: string, env: NodeJS.ProcessEnv =
   }
   app.use(onError)
   return {
-    app, tick: () => { for (const job of store.due()) enqueue(job.id) },
+    app, tick: () => {
+      for (const job of store.due()) enqueue(job.id)
+      daily.tick()
+    },
     stopInspections() {
       closing = true
+      daily.close()
       if (indexing) indexing.stop = 'Server stopping. Authorize a new report for remaining URLs.'
     },
-    idle: () => Promise.all([worker, indexWorker]),
+    idle: () => Promise.all([worker, indexWorker, daily.idle()]),
   }
 }

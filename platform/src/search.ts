@@ -115,16 +115,47 @@ type Pending = {
   teamId: number; siteId: number; site: URL; scope: string
 }
 
+export function googleClient(origin: string, { clientId, clientSecret }: GoogleSettings, request: typeof fetch) {
+  if (!clientId || !clientSecret) throw new UserError('Google OAuth is not configured. Open Connections to set up the web client.', 409)
+  return new OAuth2Client({
+    clientId, clientSecret, redirectUri: origin + googleCallbackPath,
+    transporterOptions: { fetchImplementation: request, timeout: 30_000, redirect: 'error' },
+  })
+}
+
+export function googleReader(token: string, checkOwner: () => void, request: typeof fetch, bounded: boolean) {
+  return async (endpoint: string, service: string, body?: object): Promise<unknown> => {
+    checkOwner()
+    const response = await request(endpoint, {
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      redirect: 'error', signal: AbortSignal.timeout(30_000),
+      ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
+    })
+    if (bounded) return providerJson(response, service, 2 * 1024 * 1024)
+    if (!response.ok) throw new UserError(`${service} returned HTTP ${response.status}. Check property access, enabled APIs and quota.`)
+    return response.json()
+  }
+}
+
+export async function verifiedSearch(read: ReturnType<typeof googleReader>, site: URL, property: string) {
+  checkProperty(site, property)
+  const endpoint = `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(property)}`
+  const access = propertyAccess.safeParse(await read(endpoint, 'Search Console property check'))
+  if (!access.success || access.data.siteUrl !== property) {
+    throw new UserError('Google did not confirm access to that exact property. Check its spelling and permissions.')
+  }
+  return (options: SearchOptions, sample: Sample | null) =>
+    compareWindows(options, dates => read(`${endpoint}/searchAnalytics/query`, 'Search Console', {
+      ...dates, type: 'web', dimensions: ['page'], dataState: 'final', aggregationType: 'auto', rowLimit,
+      dimensionFilterGroups: [{ filters: [{
+        dimension: 'page', operator: 'includingRegex', expression: originFilter(site.origin),
+      }] }],
+    }), { origin: site.origin, sample })
+}
+
 export function searchConnector(origin: string, settings: (teamId: number) => GoogleSettings, request = fetch) {
   const pending = pendingGrants<Pending>()
-  function client(teamId: number) {
-    const { clientId, clientSecret } = settings(teamId)
-    if (!clientId || !clientSecret) throw new UserError('Google OAuth is not configured. Open Connections to set up the web client.', 409)
-    return new OAuth2Client({
-      clientId, clientSecret, redirectUri: origin + googleCallbackPath,
-      transporterOptions: { fetchImplementation: request, timeout: 30_000, redirect: 'error' },
-    })
-  }
+  const client = (teamId: number) => googleClient(origin, settings(teamId), request)
   return {
     reset: pending.reset,
     take: pending.take,
@@ -159,17 +190,7 @@ export function searchConnector(origin: string, settings: (teamId: number) => Go
           (scope === businessScope && tokens.scope !== businessScope)) {
         throw new UserError('Google did not grant the requested access.')
       }
-      async function read(endpoint: string, service: string, body?: object): Promise<unknown> {
-        checkOwner()
-        const response = await request(endpoint, {
-          headers: { Authorization: `Bearer ${tokens.access_token}`, 'Content-Type': 'application/json' },
-          redirect: 'error', signal: AbortSignal.timeout(30_000),
-          ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
-        })
-        if (options.kind === 'acquisition' || options.kind === 'business') return providerJson(response, service, 2 * 1024 * 1024)
-        if (!response.ok) throw new UserError(`${service} returned HTTP ${response.status}. Check property access, enabled APIs and quota.`)
-        return response.json()
-      }
+      const read = googleReader(tokens.access_token, checkOwner, request, options.kind === 'acquisition' || options.kind === 'business')
       if (options.kind === 'business') {
         return { kind: 'business' as const, result: await readBusiness(read, site.hostname, options.locationId, options.end, options.days) }
       }
@@ -180,11 +201,7 @@ export function searchConnector(origin: string, settings: (teamId: number) => Go
         const start = offsetDay(options.end, 1 - options.days)
         return { kind: 'analytics' as const, result: await readAnalytics(read, options.propertyId, site.hostname, start, options.end) }
       }
-      const endpoint = `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(options.property)}`
-      const access = propertyAccess.safeParse(await read(endpoint, 'Search Console property check'))
-      if (!access.success || access.data.siteUrl !== options.property) {
-        throw new UserError('Google did not confirm access to that exact property. Check its spelling and permissions.')
-      }
+      const report = await verifiedSearch(read, site, options.property)
       if (options.kind === 'inspection') {
         return { kind: 'inspection' as const, result: await inspectIndex(read, options.property, options.url, sample?.urls ?? []) }
       }
@@ -200,12 +217,7 @@ export function searchConnector(origin: string, settings: (teamId: number) => Go
         }
       }
       if (options.checkOnly) return null
-      return compareWindows(options, dates => read(`${endpoint}/searchAnalytics/query`, 'Search Console', {
-        ...dates, type: 'web', dimensions: ['page'], dataState: 'final', aggregationType: 'auto', rowLimit,
-        dimensionFilterGroups: [{ filters: [{
-          dimension: 'page', operator: 'includingRegex', expression: originFilter(site.origin),
-        }] }],
-      }), { origin: site.origin, sample })
+      return report(options, sample)
     },
   }
 }
