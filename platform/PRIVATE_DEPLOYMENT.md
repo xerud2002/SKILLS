@@ -47,13 +47,33 @@ authorize sending its address or data to another service. Review
 - Keep the repository layout, including the three Python helpers. Use
   Node.js 24.14+, Python 3.11+ and a supported, sandboxed Chrome installation
   (Edge is also an option on Windows). Test as the service user, not root.
-- **Linux VPS is a target, not a verified deployment.** Use `npm` in place
-  of `npm.cmd`, an absolute `SITEFOLD_PYTHON` if auto-detection is unsuitable,
-  Chrome rather than the Windows Edge lookup, and the browser's required
-  system libraries and fonts. Never disable the sandbox to pass preflight.
-  Use owner-only files and directories and a supervisor such as systemd
-  with `platform` as working directory, one process and graceful shutdown.
-  Windows DPAPI profiles do not transfer to Linux or private HTTPS.
+- **Linux has been verified on one host:** Ubuntu 26.04 with 1 vCPU,
+  1.8 GiB RAM and 2 GiB swap. Versions were Node 24.24, Chrome 159,
+  Python 3.14 and Caddy 2.11. The platform and library tests passed as the
+  service user, and preflight peaked at about 670 MB. Treat other
+  distributions and sizes as unverified.
+  - Use `npm` instead of `npm.cmd`, and set an absolute `SITEFOLD_PYTHON`
+    if auto-detection does not suit the host.
+  - Use Chrome rather than the Windows Edge lookup, and install the
+    browser's system libraries and fonts.
+  - Chrome's packaged AppArmor profile keeps its sandbox working when
+    `kernel.apparmor_restrict_unprivileged_userns=1`. Never disable the
+    sandbox to pass preflight.
+  - Use owner-only files and directories and a supervisor such as systemd.
+    Set `platform` as the working directory, run one process, and use
+    graceful `SIGTERM` shutdown with a long stop timeout.
+  - Give the service a private writable `HOME`, for example through
+    `CacheDirectory`, for the browser profile.
+  - These systemd settings passed preflight:
+    - `ProtectSystem=strict`, with `ReadWritePaths` limited to the data
+      directory
+    - `PrivateTmp`, `PrivateDevices`, `ProtectHome` and
+      `ProtectProc=invisible`
+    - an empty capability set
+    - `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK`
+  - Avoid `RestrictNamespaces`, which breaks the Chrome sandbox, and
+    `MemoryDenyWriteExecute`, which breaks the V8 JIT.
+  - Windows DPAPI profiles do not transfer to Linux or private HTTPS.
 
 ## Stage without opening a route
 
