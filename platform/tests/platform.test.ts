@@ -2314,6 +2314,7 @@ test('specialists, question follow-ups, local patch review and monitoring export
         return bytes
       }
     })
+    await page.setViewportSize({ width: 400, height: 820 })
     await page.getByLabel('Project folder').setInputFiles(root)
     await page.getByText('Reading project signals...').waitFor()
     await consent.uncheck()
