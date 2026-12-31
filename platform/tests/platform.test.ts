@@ -2270,8 +2270,11 @@ test('specialists, question follow-ups, local patch review and monitoring export
     await page.getByRole('main').getByRole('link', { name: 'Site review' }).click()
     await button('Source review').click()
     await page.getByLabel(/I am authorized to review/).check()
+    // Chrome on Linux does not dispatch input for an automated folder upload at a 320 px viewport.
+    await page.setViewportSize({ width: 400, height: 820 })
     await page.getByLabel('Project folder').setInputFiles(root)
     await page.getByText(/package.json: test/).waitFor()
+    await page.setViewportSize({ width: 320, height: 820 })
     await button('Inspect source').click()
     await page.getByLabel('Proposed title').fill('About browser-only & Co')
     await button('Build and test patch').click()
