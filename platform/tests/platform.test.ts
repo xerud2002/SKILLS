@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import https from 'node:https'
 import { tmpdir } from 'node:os'
@@ -770,6 +770,34 @@ test('daily GA4 accepts only a unique exact stream, Bing reads only the saved ro
   assert.equal(store.dashboard(1, 1).evidence.length, 1)
   assert.equal((await request('workspaces/1/sites/1/archive', owner, {})).status, 200)
   assert.equal(store.db.prepare('SELECT 1 FROM daily_sources').get(), undefined)
+  assert.deepEqual(await readdir(resolve(env.SITEFOLD_SYNC_KEY_FILE, '..')), ['key.json'])
+})
+
+test('archiving during daily OAuth prevents a late grant even if the website is reactivated', async t => {
+  const env = await dailyEnv(t)
+  let release!: () => void, started!: () => void
+  const wait = new Promise<void>(resolve => { release = resolve })
+  const busy = new Promise<void>(resolve => { started = resolve })
+  const { request, signup, store } = await local(t, env, async () => {
+    started()
+    await wait
+    return Response.json({ access_token: 'short', refresh_token: randomUUID(), scope: searchScope })
+  })
+  const owner = await signup('owner')
+  store.addSite(1, exampleUrl)
+  const site = 'workspaces/1/sites/1'
+  const sign = new URL((await (await request(site + '/daily', owner, {
+    source: 'search', target: 'sc-domain:example.org', authorized: true,
+  })).json()).url)
+  const callback = request(`google/callback?state=${sign.searchParams.get('state')}&code=offline`, owner)
+  await busy
+  try {
+    assert.equal((await request(site + '/archive', owner, {})).status, 200)
+    store.addSite(1, exampleUrl)
+  } finally { release() }
+  assert.match(decodeURIComponent((await callback).headers.get('location')!), /anulată/)
+  assert.equal(store.db.prepare('SELECT 1 FROM daily_sources').get(), undefined)
+  assert.deepEqual(await readdir(resolve(env.SITEFOLD_SYNC_KEY_FILE, '..')), ['key.json'])
 })
 
 test('mobile owner opts into daily speed checks separately, sees real gaps and can stop them', async t => {
@@ -1290,15 +1318,17 @@ test('Firebase permits only bound owner reads of validated aggregate windows fro
   const databaseHost = 'demo-reports-default-rtdb.europe-west1.firebasedatabase.app'
   await writeFile(config, JSON.stringify([{ ...common, engine: 'firestore' }, { ...common, engine: 'realtime', databaseHost }]), { mode: 0o600 })
   let calls = 0, bad = ''
-  const { request, store, signup } = await local(t, { SITEFOLD_FIREBASE_CONFIG: config }, async (input, options) => {
+  const { request, store, signup, runtime, origin } = await local(t, { SITEFOLD_FIREBASE_CONFIG: config }, async (input, options) => {
     calls++
     const target = new URL(String(input))
     if (target.hostname === 'oauth2.googleapis.com') return Response.json({ access_token: 'fixture', expires_in: 3600 })
     assert.equal(options?.redirect, 'error')
     assert.equal(options.method, 'GET')
     assert.equal(new Headers(options.headers).get('Authorization'), 'Bearer fixture')
-    const prior = target.pathname.includes('2024-02-25')
-    const dates = prior ? { start: '2024-02-19', end: '2024-02-25' } : { start: '2024-02-26', end: '2024-03-03' }
+    const latest = target.pathname.includes('2024-') ? '2024-03-03' : latestGoogleEnd()
+    const prior = target.pathname.includes(offsetDay(latest, -7))
+    const end = prior ? offsetDay(latest, -7) : latest
+    const dates = { start: offsetDay(end, -6), end }
     const path = `sitefoldReports/main/windows/${dates.end}-7`
     const site = bad === 'site' ? 'https://site.example.org/' : reportingSite
     const fields = { site, ...dates, timeZone: prior && bad === 'zone' ? 'UTC' : 'Europe/Bucharest' }
@@ -1340,6 +1370,30 @@ test('Firebase permits only bound owner reads of validated aggregate windows fro
   assert.doesNotMatch(JSON.stringify([first, second]), /demo-reports|fixture|private_key|\/shop\//)
   for (bad of ['site', 'extra', 'zone']) assert.equal((await request(path, owner, realtime)).status, 400)
   assert.equal(store.dashboard(1, 1).evidence.length, 2)
+  bad = ''
+  const daily = 'workspaces/1/sites/1/daily'
+  const approval = { source: 'firestore', authorized: true }
+  const before = calls
+  assert.equal((await request(daily, owner, approval)).status, 400)
+  assert.equal(calls, before)
+  assert.equal((await request(daily, owner, { ...approval, acceptReadCosts: true })).status, 200)
+  await runtime.idle()
+  assert.equal(calls, before + 3)
+  const status = (await (await request(daily, owner)).json() as DailyStatus[]).find(d => d.source === 'firestore')
+  assert.match(status?.summary ?? '', /1 → 4 cereri/)
+  assert.equal(status?.target, null)
+  runtime.stopInspections()
+  await writeFile(config, JSON.stringify([{ ...common, series: 'other', engine: 'firestore' }]))
+  const restarted = createApp(store, origin, { SITEFOLD_FIREBASE_CONFIG: config }, async () => {
+    calls++
+    throw new Error('Unexpected request with changed binding')
+  })
+  store.db.prepare('UPDATE daily_sources SET nextRun=?').run('2020-01-01')
+  restarted.tick()
+  await restarted.idle()
+  assert.equal(calls, before + 3)
+  assert.match(String(store.db.prepare('SELECT error FROM daily_sources').get()?.error), /Firebase s-a schimbat/)
+  restarted.stopInspections()
 })
 
 test('index reports follow exact URLs and properties across grants, retaining failed and omitted observations', async t => {

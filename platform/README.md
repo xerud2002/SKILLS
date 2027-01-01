@@ -553,8 +553,9 @@ saved reports and suggests checks, not causes or automatic fixes.
   ambiguous hostnames require manual selection. The Data API still filters
   the exact hostname. Yahoo and AI referrals are attributed traffic only.
 - Bing reads the verified origin. Firestore and Realtime Database require
-  [bound aggregate windows](#firebase-databases) and approval of possible
-  read costs. Search and traffic compare consecutive seven-day periods
+  [bound aggregate windows](#firebase-databases) and a separate confirmation
+  of possible daily read costs. Changing project, database host or report
+  series requires fresh authorization. Search and traffic compare consecutive seven-day periods
   ending three Pacific calendar days ago. PageSpeed and CrUX read only the
   selected start URL; PageSpeed may load the page and its resources.
   No paid DataForSEO tasks, Business Profile previews, CSV imports,

@@ -44,6 +44,7 @@ export function DailyReports({ team, site, refresh }: { team: Workspace; site: S
         const result = await post<{ url: string | null }>(path, {
           source: selected, authorized: form.has('authorized'), target: form.get('target') ?? undefined,
           inspections: Number(form.get('inspections') ?? 0),
+          ...(form.has('acceptReadCosts') && { acceptReadCosts: true }),
         })
         if (result.url) return location.assign(result.url)
       }
@@ -115,6 +116,9 @@ export function DailyReports({ team, site, refresh }: { team: Workspace; site: S
             <input name="target" autoComplete="off" inputMode="numeric" pattern="[1-9][0-9]{0,19}" onChange={() => approve(false)} placeholder="Detectare automată"/></label>
           <small>Dacă lași liber, Sitefold va consulta lista conturilor și fluxurilor prin Google Analytics Admin și va selecta doar o potrivire unică pentru {target.hostname}.</small>
         </>}
+        {(selected === 'firestore' || selected === 'realtime') && <label className="check">
+          <input name="acceptReadCosts" type="checkbox" required/>
+          Accept eventualele costuri Firebase pentru citirea a două rapoarte pe zi, până la oprire.</label>}
         <label className="check"><input name="authorized" type="checkbox" required checked={approved} onChange={e => approve(e.target.checked)}/>
           Autorizez citirea zilnică pentru {site.url}, folosirea cotelor și salvarea rezultatelor pentru echipă pe durata păstrării bazei de date.
           Accesul OAuth zilnic se păstrează criptat pe server până la oprire. Deconectarea din cont nu oprește programarea.</label>

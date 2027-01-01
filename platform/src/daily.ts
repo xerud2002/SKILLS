@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { readBing } from './bing.ts'
 import { dailySources, goodP75, googleSource, latestGoogleEnd } from './contracts.ts'
@@ -21,6 +21,7 @@ import { startUrl } from './transport.ts'
 const source = z.enum(dailySources)
 const approve = z.strictObject({
   source, authorized: z.literal(true), target: z.string().trim().max(2048).optional(),
+  acceptReadCosts: z.literal(true).optional(),
   inspections: z.union([z.literal(0), z.literal(10), z.literal(100), z.literal(500), z.literal(1500)]).default(0),
 })
 const row = z.object({
@@ -30,6 +31,12 @@ const row = z.object({
   evidenceId: z.int().positive().nullable(), indexId: z.int().positive().nullable(),
 })
 type Job = z.infer<typeof row>
+function firebaseTarget(config: ReturnType<typeof firebaseBindings>[number]) {
+  const { instance, workspace, site, url, engine, project, series } = config
+  const host = config.engine === 'realtime' ? config.databaseHost : null
+  return createHash('sha256').update(JSON.stringify([instance, workspace, site, url, engine, project, series, host])).digest('hex')
+}
+
 type Inspect = (c: Consent, runId: number | null, urls: string[], read: (record: number) => Promise<InspectionResult>,
   check: () => void) => Promise<{ id: number; stopped: string | null }>
 const select = `SELECT d.*,s.teamId,s.url FROM daily_sources d JOIN workspace_sites s ON s.id=d.siteId
@@ -123,6 +130,9 @@ export function dailyReporting(store: Store, origin: string, env: NodeJS.Process
     if (source === 'firestore' || source === 'realtime') {
       const config = binding(teamId, siteId, job.url, source)
       if (!config) throw new UserError('Firebase configuration unavailable.')
+      if (target !== firebaseTarget(config)) {
+        throw new UserError('Configurarea Firebase s-a schimbat. Oprește sursa și autorizează din nou înainte de citire.')
+      }
       const result = await readFirebase(config, { ...period, engine: source, authorized: true }, request, verify)
       return save(job, { kind: 'traffic', result }, `${trafficNames[source]} / daily`)
     }
@@ -225,16 +235,19 @@ export function dailyReporting(store: Store, origin: string, env: NodeJS.Process
         return {
           source, available: available(teamId, site, source), running, nextRun: job?.nextRun ?? null,
           lastRun: job?.lastRun ?? null, error: running ? null : job?.error ?? null, summary: job?.summary ?? null,
-          evidenceId: job?.evidenceId ?? null, indexId: job?.indexId ?? null, target: job?.target ?? null,
+          evidenceId: job?.evidenceId ?? null, indexId: job?.indexId ?? null,
+          target: source === 'search' || source === 'ga4' ? job?.target ?? null : null,
           inspections: job?.inspections ?? 0,
         }
       })
     },
     async start(user: { id: number; key: string }, teamId: number, site: Site, body: unknown) {
-      const { source, target, inspections } = approve.parse(body)
+      const { source, target, inspections, acceptReadCosts } = approve.parse(body)
       if (closing || !available(teamId, site, source)) throw new UserError('Configurează sursa înainte de activare.', 409)
       if (readJobs(site.id).some(j => j.source === source)) throw new UserError('Sursa este deja activă.', 409)
       if (source !== 'search' && inspections) throw new UserError('Indexarea necesită Search Console.')
+      const config = binding(teamId, site.id, site.url, source)
+      if (config && !acceptReadCosts) throw new UserError('Confirmă separat costurile posibile ale citirilor zilnice Firebase.')
       if (source === 'search') {
         if (!target || (!target.startsWith('sc-domain:') && target !== new URL(site.url).origin + '/')) {
           throw new UserError('Selectează proprietatea de domeniu sau originea exactă.')
@@ -242,7 +255,7 @@ export function dailyReporting(store: Store, origin: string, env: NodeJS.Process
         checkProperty(startUrl(site.url), target)
       } else if (target && (source !== 'ga4' || !/^[1-9]\d{0,19}$/.test(target))) throw new UserError('Verifică ID-ul GA4.')
       const consent = { ownerId: user.id, teamId, siteId: site.id, url: site.url, source, inspections,
-        target: target || null, grantId: randomUUID() }
+        target: config ? firebaseTarget(config) : target || null, grantId: randomUUID() }
       if (source === 'search' || source === 'ga4' || source === 'bing') return { url: await auth.start(user.key, consent) }
       enable(consent)
       return { url: null }

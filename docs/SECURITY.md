@@ -212,7 +212,9 @@ auto-approval to make a prompt work.
   browser, binds an exact database instance, workspace, project URL and
   site ID to a dedicated reporting dataset and service identity. The owner
   must authorize each manual read or an explicit daily schedule, including
-  possible costs. Stop the schedule before changing bindings. Google receives the
+  possible costs. Daily consent is tied to a fingerprint of the website,
+  project, engine, database host and report series. A changed binding cannot
+  reuse that approval. Stop before changing bindings. Google receives the
   service identity, reporting project, fixed aggregate document or node
   and dates. Use a separate aggregate-only project and grant only reads.
   Service accounts use IAM rather than end-user Security Rules; scope names
